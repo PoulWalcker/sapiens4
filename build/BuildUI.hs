@@ -37,7 +37,7 @@ buildUI root = do
   setEnv "npm_config_cache" (libs</>".cache/npm")
   when (os=="mingw32") (setEnv "LOCALAPPDATA" (libs</>".cache"))
   installed <- doesFileExist (libs</>"node_modules/.bin/purs")
-  unless installed (tool "npm" ["install","--package-lock=false","--include=dev","--prefix",libs])
+  unless installed (withCurrentDirectory libs (tool "npm" ["install","--package-lock=false","--include=dev"]))
   when (os=="mingw32") $ do
    let bin=libs</>".cache/bin"
    createDirectoryIfMissing True bin
