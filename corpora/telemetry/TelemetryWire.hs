@@ -1,6 +1,6 @@
 module TelemetryWire
  ( Saved(..), ConsentView(..), encodeBatches, recordFits
- , parseClientContext, clientContextValue, parseHeartbeat
+ , parseClientContext, clientContextValue, parseHeartbeat, osName
  ) where
 
 import Control.Applicative ((<|>))
