@@ -59,7 +59,7 @@ def withHostMode (crash : Bool) (directory : FilePath) (use : Host → IO α) : 
       if (← child.tryWait).isNone then
         child.kill
         discard child.wait
-    catch _ => pure ()
+    catch cleanup => throw <| IO.userError s!"{error}; host cleanup failed: {cleanup}"
     throw error
 
 def withHost (directory : FilePath) (use : Host → IO α) : IO α := withHostMode false directory use

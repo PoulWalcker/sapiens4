@@ -58,13 +58,16 @@ deriveDevice source input = do
 nativeLookupTimeoutMicros :: Int
 nativeLookupTimeoutMicros = 2 * 1000000
 
+powershellModulePath :: String
+powershellModulePath = "PSModulePath"
+
 readNativeDevice :: IO (Maybe DeviceIdentity)
 readNativeDevice = do
  result <- timeout nativeLookupTimeoutMicros (lookupDevice `catch` \(_::IOException) -> pure Nothing)
  pure (result >>= id)
  where
  command binary arguments = do
-  environment <- filter ((/="PSModulePath") . fst) <$> getEnvironment
+  environment <- filter ((/=powershellModulePath) . fst) <$> getEnvironment
   (status,output,_) <- readCreateProcessWithExitCode (proc binary arguments)
    {env=Just environment,use_process_jobs=True,detach_console=os=="mingw32"} ""
   pure (if status==ExitSuccess then Just (T.strip (T.pack output)) else Nothing)

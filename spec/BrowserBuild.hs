@@ -32,9 +32,14 @@ main = do
  template <- readFile (root </> "app/shell/index.html")
  fixture <- readFile (root </> "spec/browser/controls.html")
  setup <- readFile (root </> "app/shell/bootstrap.html")
- let beforeBody = takeWhile (/= "</body>") (lines template)
-     setupBody = takeWhile (/= "</main>") $ dropWhile (/= "<main hidden>") (lines setup)
- writeFile (runtime </> "app/shell/index.html") $ unlines (filter (/= "  <script src=\"/workspace/app.js\"></script>") beforeBody) ++ fixture ++ unlines setupBody ++ "</main>\n<script src=\"/workspace/app.js\"></script></body></html>\n"
+ let bodyEnd = "</body>"
+     mainStart = "<main hidden>"
+     mainEnd = "</main>"
+     appScript = "  <script src=\"/workspace/app.js\"></script>"
+     beforeBody = takeWhile (/= bodyEnd) (lines template)
+     setupBody = takeWhile (/= mainEnd) $ dropWhile (/= mainStart) (lines setup)
+     page = unlines (filter (/= appScript) beforeBody) ++ fixture ++ unlines setupBody
+ writeFile (runtime </> "app/shell/index.html") $ page ++ "</main>\n<script src=\"/workspace/app.js\"></script></body></html>\n"
  where
  copyTree source target = do
   createDirectoryIfMissing True target

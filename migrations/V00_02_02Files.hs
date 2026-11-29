@@ -1,7 +1,5 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
--- Frozen v00.02.02 file migration. Compatibility filenames are retained, but
--- active application-owned values use binary scalar cells, never JSON encoding.
 module V00_02_02Files (readValue,writeValue,atomicBytes,migrateFile,migrateIdentity,migrateConfig) where
 import qualified Append4.Flat as F
 import Control.Exception
@@ -25,6 +23,9 @@ import qualified System.Posix.IO as P
 import qualified System.Posix.Unistd as P
 #endif
 
+identityFile :: FilePath
+identityFile = "corpora-identity.json"
+
 magic :: B.ByteString
 magic = "SAPIENS-TYPED-CELLS-1\NUL"
 encoded :: ToJSON a => a -> L.ByteString
@@ -38,7 +39,7 @@ decoded bytes = do
 readValue :: FromJSON a => FilePath -> a -> IO a
 readValue path def = do
  let sidecar=replaceExtension path "typed"
- selected <- if takeFileName path=="corpora-identity.json" then do
+ selected <- if takeFileName path==identityFile then do
    exists <- doesFileExist sidecar
    pure (if exists then sidecar else path)
   else pure path
@@ -96,10 +97,8 @@ migrateConfig root = do
  when exists $ do
   linked <- pathIsSymbolicLink clients
   when linked (fail "Refusing linked preference migration")
-  listDirectory clients >>= mapM_ (\name -> when (takeExtension name==".json") (migrateFile (clients </> name)))
+  listDirectory clients >>= mapM_ (\name -> when (isExtensionOf "json" name) (migrateFile (clients </> name)))
 
--- Corpora identity is also part of the frozen SQLite source fingerprint. Keep
--- that exact legacy input in place; the typed sidecar becomes authoritative.
 migrateIdentity :: FilePath -> IO ()
 migrateIdentity path = do
  exists <- doesFileExist path

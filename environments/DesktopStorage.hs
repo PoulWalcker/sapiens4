@@ -1,9 +1,13 @@
-module DesktopStorage (WorkspaceSignal(..), StorageAction(..), storageAction, saveWhenReady, awaitServerAddress, storageMode, preferenceScript, validPreference, bootstrapTermsScript, termsVersion, termsAccepted, acceptTerms, requireTerms, startupTelemetryArguments, legalDocument) where
+module DesktopStorage
+  ( WorkspaceSignal(..), StorageAction(..), storageAction, saveWhenReady, awaitServerAddress, storageMode,
+    preferenceScript, Preference(..), validPreference, bootstrapTermsScript, termsVersion, termsAccepted,
+    acceptTerms, requireTerms, startupTelemetryArguments, legalDocument
+  ) where
 
 import Control.Exception (SomeException, IOException, try)
 import Control.Monad (forM_, guard, unless)
 import Data.IORef
-import Data.Aeson (Value(..), encode, decodeStrict, object, (.=))
+import Data.Aeson (Value(..), encode, eitherDecodeStrict, object, (.=))
 import qualified Data.ByteString.Lazy as BL
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -97,26 +101,33 @@ storageMode :: StorageChoice -> String
 storageMode StartNew = "new"
 storageMode _ = "existing"
 
+serverReadyMicros :: Int
+serverReadyMicros = 35000000
+
 awaitServerAddress :: Handle -> IO URI
 awaitServerAddress output = await False
  where
  await opening = do
   let next = hIsEOF output >>= \ended -> if ended then storageError startupMessage else hGetLine output
-  line <- if opening then next else timeout 35000000 next >>= maybe (storageError "The application server did not become ready within 35 seconds.") pure
+  line <- if opening then next else timeout serverReadyMicros next >>= maybe (storageError "The application server did not become ready within 35 seconds.") pure
   case stripPrefix startupErrorPrefix line of
-   Just encoded -> storageError (maybe startupMessage id (decodeStrict $ TE.encodeUtf8 $ T.pack encoded))
+   Just encoded -> storageError (either (\problem -> startupMessage ++ " " ++ problem) id (eitherDecodeStrict $ TE.encodeUtf8 $ T.pack encoded))
    Nothing | line==openingStorage -> await True
            | line==openedStorage -> await False
            | otherwise -> maybe (await opening) pure (address line)
  address line = do
   uri <- stripPrefix "Sapiens4: " line >>= parseURI
   auth <- uriAuthority uri
-  guard (uriScheme uri=="http:" && uriRegName auth=="127.0.0.1" && null (uriUserInfo auth))
-  pure uri
+  guard (null (uriUserInfo auth))
+  case (uriScheme uri, uriRegName auth) of
+   ("http:","127.0.0.1") -> pure uri
+   _ -> Nothing
 
-validPreference :: Text -> Text -> Bool
-validPreference key value =
-  (key == "sapi-color-theme" || key == "s4.active" || "s4.workspace." `T.isPrefixOf` key)
+data Preference = Preference Text Text
+
+validPreference :: Preference -> Bool
+validPreference (Preference key value) =
+  (key `elem` ["sapi-color-theme", "s4.active"] || "s4.workspace." `T.isPrefixOf` key)
     && T.length key <= 128 && T.length value <= 1000000
 
 preferenceScript :: FilePath -> Text -> FilePath -> Value -> IO Text

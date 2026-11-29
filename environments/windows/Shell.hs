@@ -11,7 +11,7 @@ import qualified Data.Aeson as JSON
 import Data.Bits
 import Data.IORef
 import Data.Int
-import Data.Maybe (isNothing, listToMaybe)
+import Data.Maybe (isNothing)
 import Data.Word
 import Types (readJSON, writeJSON)
 import qualified Data.Aeson.KeyMap as KM
@@ -44,6 +44,14 @@ import qualified Data.ByteString.Lazy as L
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 
+preferencesFlushMicros :: Int
+preferencesFlushMicros = 10000000
+
+fileScheme :: String -> Bool
+fileScheme scheme = case scheme of
+  "file:" -> True
+  _ -> False
+
 runDesktop :: Bool -> IO ()
 runDesktop probe = withInstalledVersion $ runInBoundThread $
   (do
@@ -62,7 +70,7 @@ desktopSession :: Arena -> Bool -> [String] -> Host -> FilePath -> IO ()
 desktopSession memory probe args host configRoot = do
   void $ setDpiAwareness (-4)
   dataEnv <- lookupEnv "SAPIENS_DATA_DIR"
-  let explicit = listToMaybe [value | (key,value) <- zip args (drop 1 args), key=="--data-dir"] `mplus` dataEnv
+  let explicit = lookup "--data-dir" (zip args (drop 1 args)) `mplus` dataEnv
   saved <- try (startupDataDirectory explicit) :: IO (Either IOException (Maybe FilePath))
   shellProfile <- containedPath configRoot (configRoot </> "WebView2/Shell")
   activeRoot <- newIORef (dataDirectory host)
@@ -71,7 +79,7 @@ desktopSession memory probe args host configRoot = do
       fileAddress path = "file://" ++ escapeURIString (\c -> isUnreserved c || c `elem` ("/:" :: String)) ('/' : map (\c -> if c=='\\' then '/' else c) path)
       bootstrapURL = fileAddress bootstrapPath
       bootstrapSource address = case parseURI address of
-        Just uri -> uriScheme uri=="file:" && maybe True (\auth -> null (uriRegName auth) && null (uriUserInfo auth) && null (uriPort auth)) (uriAuthority uri)
+        Just uri -> fileScheme (uriScheme uri) && maybe True (\auth -> null (uriRegName auth) && null (uriUserInfo auth) && null (uriPort auth)) (uriAuthority uri)
           && equalFilePath (unEscapeString $ uriPath uri) filePath && null (uriQuery uri) && null (uriFragment uri)
         Nothing -> False
   initialStorage <- newIORef True
@@ -130,7 +138,7 @@ desktopSession memory probe args host configRoot = do
                   void (tryTakeMVar preferencesFlushed)
                   let export = readIORef shellRef >>= mapM_ (\view -> execute memory view ("window.dispatchEvent(new CustomEvent('sapiens-preferences-flush',{detail:" ++ jsonString nonce ++ "}))") (const (pure ())))
                   postUpdate hwnd export
-                  saved <- timeout 10000000 (takeMVar preferencesFlushed)
+                  saved <- timeout preferencesFlushMicros (takeMVar preferencesFlushed)
                   case saved of
                     Just (Right ()) -> writeIORef preferenceFlushNonce Nothing
                     _ -> fail "Native preferences could not be saved; update cancelled."
@@ -281,7 +289,7 @@ desktopSession memory probe args host configRoot = do
             browser <- readIORef browserRef
             when (not stopped && isNothing selection && not (isNothing browser)) $ do
               let key=string (field "key" input); value=string (field "value" input)
-              when (DesktopStorage.validPreference (T.pack key) (T.pack value)) $ do
+              when (DesktopStorage.validPreference (DesktopStorage.Preference (T.pack key) (T.pack value))) $ do
                 directory <- readIORef activeRoot
                 values <- readIORef preferenceValues
                 let next=KM.insert (K.fromString key) (String $ T.pack value) values
@@ -341,7 +349,7 @@ desktopSession memory probe args host configRoot = do
               selection <- readIORef selectedRoot
               unless (dead || selection/=Just (dataDirectory selected,url)) $ case result of
                 Left message -> recoverStartup message
-                Right identity -> do
+                Right (ScriptId identity) -> do
                   writeIORef preferenceScript (Just identity)
                   navigate view url
           startSelected requestedChoice directory = mask $ \unmask -> do
@@ -413,9 +421,9 @@ desktopSession memory probe args host configRoot = do
                 current <- getString (core view) 4
                 base <- readIORef (origin host)
                 raw <- getString event 4
-                case decodeStrict (TE.encodeUtf8 $ T.pack raw) of
-                  Nothing -> pure ()
-                  Just message
+                case eitherDecodeStrict (TE.encodeUtf8 $ T.pack raw) of
+                  Left problem -> hPutStrLn stderr ("Ignoring malformed WebView message: " ++ problem)
+                  Right message
                     | isNothing base && bootstrapSource source && bootstrapSource current ->
                         Update.preparingUpdate >>= \preparing -> unless preparing (chooseStorage message)
                     | Navigation.trusted base source && Navigation.trusted base current -> do
@@ -425,7 +433,7 @@ desktopSession memory probe args host configRoot = do
                             when (expected == Just (string (field "nonce" (JSON.Object response)))) $ do
                               saved <- try $ do
                                 values <- case KM.lookup "values" response of
-                                  Just (JSON.Object values) | all (\(key,value) -> case value of String v -> DesktopStorage.validPreference (K.toText key) v; _ -> False) (KM.toList values) -> pure values
+                                  Just (JSON.Object values) | all (\(key,value) -> case value of String v -> DesktopStorage.validPreference (DesktopStorage.Preference (K.toText key) v); _ -> False) (KM.toList values) -> pure values
                                   _ -> fail "Invalid native preferences snapshot"
                                 directory <- readIORef activeRoot
                                 writeJSON (preferencesPath directory) values
@@ -504,7 +512,9 @@ desktopSession memory probe args host configRoot = do
                     threadDelay 35000000
                     failed "Sapiens4 did not finish loading the storage screen within 35 seconds."
                   writeIORef workerRef (Just timer)
-                  newViewWhile valid memory hwnd shellProfile (\created -> loaded attempt (\view -> navigate view bootstrapURL) created `catch` \(e :: SomeException) -> failed (storageMessage e)) `catch` \(e :: SomeException) -> failStart (storageMessage e)
+                  newViewWhile valid memory hwnd shellProfile
+                    (\created -> loaded attempt (\view -> navigate view bootstrapURL) created `catch` \(e :: SomeException) -> failed (storageMessage e))
+                    `catch` \(e :: SomeException) -> failStart (storageMessage e)
           begin = mask_ $ do
             dead <- readIORef closing
             unless dead $ do

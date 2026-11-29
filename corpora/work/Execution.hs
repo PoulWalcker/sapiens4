@@ -62,7 +62,7 @@ trimConversation :: Service -> Text -> IO ()
 trimConversation s a = do
  state <- stateJSON <$> agentState s a
  let Retention final archives = retainConversation state
- forM_ archives $ \(ConversationArchive field rows) -> newId >>= \i -> writeArchive s a (field<>"/"<>i) (arr rows)
+ forM_ archives $ \(ConversationArchive field rows) -> newId >>= \i -> writeArchive s (ArchiveKey a (field<>"/"<>i)) (arr rows)
  when (final/=state) (decodeValue 500 final >>= saveState s a)
 submitTurn :: Telemetry.RequestTransport -> Service -> Text -> Value -> IO Value
 submitTurn transport s a d = do
@@ -94,7 +94,10 @@ submitTurn transport s a d = do
      pure i
    DB.message s i input attachments
    let counts = [(K.fromText (kind<>"_attachment_count"),toJSON (length (filter ((==kind) . (`at` "kind")) attachments))) | kind <- ["voice","image","document","link","filepath"]]
-       fields = KM.fromList ([("agent_id",toJSON (AgentId a)),("flow",toJSON flow),("is_clarification",Bool (isJust workload)),("selected_provider",toJSON (providerName (selectionProvider selected))),("selected_model",toJSON (selectionModel selected)),("selected_effort",toJSON (selectionEffort selected))] ++ counts)
+       fields = KM.fromList $
+         [ ("agent_id",toJSON (AgentId a)), ("flow",toJSON flow), ("is_clarification",Bool (isJust workload))
+         , ("selected_provider",toJSON (providerName (selectionProvider selected)))
+         , ("selected_model",toJSON (selectionModel selected)), ("selected_effort",toJSON (selectionEffort selected)) ] ++ counts
    emitTelemetry s Telemetry.RequestAccepted (KM.union (Telemetry.requestMetadata transport (Telemetry.parseClientContext (get d "client_context"))) fields)
    DB.forgetDrafts s a attachments
    DB.project s a
@@ -186,7 +189,7 @@ finish s run turn outcome = do
  let a=agentIdText (runOwner run); i=runIdText (runId run)
      completed=runOutcome stop outcome
      (output,logs,failureText)=outcomeFields completed
- writeArchive s a ("runs/"<>i) (obj [("output",str output),("logs",arr logs),("error",maybe Null str failureText)])
+ writeArchive s (ArchiveKey a ("runs/"<>i)) (obj [("output",str output),("logs",arr logs),("error",maybe Null str failureText)])
  state <- agentState s a
  time <- now
  ids <- decodeValue 500 (turnField turn "batch_members" `fallback` toJSON [turnId turn]) :: IO [RunId]
@@ -223,7 +226,7 @@ launch s a batch tick slot batching = do
  DB.pulseCall s tick a "chatInput" slot (nub [at (turnField t "origin") "group" | t <- NE.toList batch,has (turnField t "origin") "group"])
  DB.project s a
  afterCommit s $ void $ forkIOWithUnmask $ \unmask -> do
-  result <- try (unmask $ withActor s a (Just "chatInput") (if has (turnField execution "origin") "group" then G.runGroup s run execution else D.runDecision s run execution snapshot))
+  result <- try (unmask $ withActor s a (Just chatInputActor) (if has (turnField execution "origin") "group" then G.runGroup s run execution else D.runDecision s run execution snapshot))
   locked s $ finish s run execution result `finally` do
    lease <- readIORef (serviceLease s)
    when (lease==Just (AgentId a,i)) $ writeIORef (serviceLease s) Nothing
@@ -257,12 +260,15 @@ admit s a tick = do
  mapM_ (\(Admission batch slot batching) -> launch s a batch tick slot batching)
   (admission (AgentId a) [(runOwner run,runSlot run) | run <- M.elems runs] state tick)
 
+chatInputActor :: Text
+chatInputActor = "chatInput"
+
 data Admission = Admission (NonEmpty Turn) Int Bool
 admission :: AgentId -> [(AgentId,Int)] -> AgentState -> Pulse -> Maybe Admission
 admission owner runs state tick
  | owner `notElem` owners && length owners>=4 = Nothing
  | first:_ <- legacy, null mine = Just (Admission (first :| []) 0 False)
- | slot:_ <- available, Just batch <- NE.nonEmpty queued, all (/=0) mine = Just (Admission (if has (turnField (NE.head batch) "origin") "routine" then NE.head batch :| [] else NE.fromList (filter (not . (\t -> has (turnField t "origin") "routine")) (NE.toList batch))) slot True)
+ | slot:_ <- available, Just batch <- NE.nonEmpty queued, all (/=0) mine = Just (Admission (routineFirst batch) slot True)
  | otherwise = Nothing
  where
  owners=nub (map fst runs)
@@ -270,6 +276,10 @@ admission owner runs state tick
  available=[n | n<-[1,2],n `notElem` mine]
  queued=[t | t<-agentTurns state,turnStatus t==Queued,boolean (turnField t "batchable")]
  legacy=[t | t<-agentTurns state,turnStatus t==Queued,not (boolean (turnField t "batchable"))]
+ routine t = has (turnField t "origin") "routine"
+ routineFirst batch
+  | routine (NE.head batch) = NE.head batch :| []
+  | otherwise = NE.fromList (filter (not . routine) (NE.toList batch))
 onPulse :: Service -> Pulse -> IO ()
 onPulse s tick = do
  R.dispatch s tick

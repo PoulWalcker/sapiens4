@@ -4,7 +4,7 @@ import Prelude
 import Data.Argonaut.Core (Json, toObject)
 import Data.Array as A
 import Data.Foldable (for_, traverse_)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust, maybe)
 import Control.Monad.Except (runExcept)
 import Data.Either (hush)
 import Foreign (readString)
@@ -19,7 +19,10 @@ import Sapiens.BrowserNative as N
 import Sapiens.Data as D
 
 allowed :: String -> Boolean
-allowed key = key == "sapi-color-theme" || key == "s4.active" || S.take 13 key == "s4.workspace."
+allowed key = A.elem key ["sapi-color-theme", "s4.active"] || hasPrefix (S.Pattern "s4.workspace.") key
+
+hasPrefix :: S.Pattern -> String -> Boolean
+hasPrefix prefix key = isJust (S.stripPrefix prefix key)
 
 install :: Json -> Effect Unit
 install arguments = do
@@ -30,31 +33,32 @@ install arguments = do
       root = D.str $ arg 1
       saved = toObject $ arg 2
       token = D.str $ arg 3
-  when (top && D.s "origin" environment == D.s "origin" (N.parseURL "" address)) $ void $ E.try do
+  when (top && D.s "origin" environment == D.s "origin" (N.parseURL (N.BaseURL "") address)) $ void $ E.try do
     let notify key value = when (allowed key) $ N.nativeMessage $ D.json {clientPreferences: {key, value}}
         preferenceKeys = A.filter allowed <$> N.storageKeys
         publish = preferenceKeys >>= traverse_ (\key -> N.storageRead key >>= notify key)
     previous <- N.storageRead "s4.native.storage"
     when (previous /= "" && previous /= root) do
       keys <- N.storageKeys
-      traverse_ N.storageRemove $ A.filter (\key -> allowed key || S.take 12 key == "s4.snapshot.") keys
-    void $ N.storageWrite "s4.native.storage" root
+      traverse_ N.storageRemove $ A.filter (\key -> allowed key || hasPrefix (S.Pattern "s4.snapshot.") key) keys
+    void $ N.storageWrite (N.StorageKey "s4.native.storage") root
     restored <- N.sessionRead "s4.native.restore"
     when (restored /= token) $ for_ saved \values -> do
       keys <- preferenceKeys
       traverse_ N.storageRemove $ A.filter (\key -> not (O.member key values)) keys
-      traverse_ (\(Tuple key value) -> when (allowed key) $ void $ N.storageWrite key $ D.str value) $ (O.toUnfoldable values :: Array (Tuple String Json))
-      N.sessionWrite "s4.native.restore" token
-    N.observeStorage notify
+      traverse_ (\(Tuple key value) -> when (allowed key) $ void $ N.storageWrite (N.StorageKey key) $ D.str value) $ (O.toUnfoldable values :: Array (Tuple String Json))
+      N.sessionWrite (N.StorageKey "s4.native.restore") token
+    N.observeStorage \(N.StorageKey key) value -> notify key value
     publish
-    void $ N.subscribe "window" "sapiens-preferences-ready" $ const publish
-    void $ N.subscribeEvent "window" "sapiens-preferences-flush" \event -> do
-      N.setAttribute "html" "inert" ""
+    void $ N.subscribe (N.EventSource "window") "sapiens-preferences-ready" $ const publish
+    void $ N.subscribeEvent (N.EventSource "window") "sapiens-preferences-flush" \event -> do
+      N.setAttribute (N.Selector "html") (N.Attribute "inert") ""
       keys <- preferenceKeys
       values <- O.fromFoldable <$> traverse (\key -> Tuple key <$> N.storageRead key) keys
-      N.nativeMessage $ D.json {preferencesFlush: {nonce: fromMaybe "" (CustomEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< CustomEvent.detail), values}}
-    void $ N.subscribeEvent "window" "sapiens-preferences-resume" $ const $ N.removeAttribute "html" "inert"
-    void $ N.subscribe "window" "pagehide" $ const publish
+      let nonce = CustomEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< CustomEvent.detail
+      N.nativeMessage $ D.json {preferencesFlush: {nonce: maybe D.null D.text nonce, values}}
+    void $ N.subscribeEvent (N.EventSource "window") "sapiens-preferences-resume" $ const $ N.removeAttribute (N.Selector "html") (N.Attribute "inert")
+    void $ N.subscribe (N.EventSource "window") "pagehide" $ const publish
 
 main :: Effect Unit
 main = void $ N.callback "sapiensPreferences" install

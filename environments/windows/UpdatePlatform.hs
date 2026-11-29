@@ -25,6 +25,9 @@ import UpdateState
 
 foreign import ccall safe "MessageBoxW" cMessageBox :: Ptr () -> CWString -> CWString -> Word32 -> IO CInt
 foreign import ccall unsafe "GetSystemDirectoryW" cSystemDirectory :: CWString -> Word32 -> IO Word32
+updateAttemptVariable :: String
+updateAttemptVariable = "SAPIENS_UPDATE_ATTEMPT"
+
 showUpdateError :: String -> IO ()
 showUpdateError message = withCWString message $ \body -> withCWString "Sapiens update" $ \title -> void (cMessageBox nullPtr body title 0x10)
 
@@ -32,7 +35,11 @@ profileExclusions :: [FilePath]
 profileExclusions = ["WebView2/Shell","WebView2/Guests"]
 
 payloadName :: String
-payloadName = "Sapiens-Payload-" ++ (if arch=="aarch64" then "win-arm64" else "win-x64") ++ ".exe"
+payloadName = "Sapiens-Payload-" ++ platform ++ ".exe"
+ where
+ platform = case arch of
+  "aarch64" -> "win-arm64"
+  _ -> "win-x64"
 versionExecutable :: FilePath -> Version -> FilePath
 versionExecutable root version = versionPath root version </> "Sapiens4.exe"
 starterDirectory :: IO FilePath
@@ -81,7 +88,7 @@ launchVersion :: FilePath -> Version -> [String] -> IO ()
 launchVersion root version args = do
  inherited <- getEnvironment
  void $ createProcess (proc (versionExecutable root version) args)
-  {env=Just (filter (\(key,_) -> key /= "SAPIENS_UPDATE_ATTEMPT") inherited),close_fds=True}
+  {env=Just (filter (\(key,_) -> key /= updateAttemptVariable) inherited),close_fds=True}
 
 data Candidate = Candidate ProcessHandle Handle Handle
 withCandidate :: FilePath -> [String] -> [(String,String)] -> (Candidate -> IO a) -> IO a

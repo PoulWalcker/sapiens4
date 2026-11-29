@@ -1,6 +1,5 @@
--- Application/API serialization over scalar KV. This module stores no record
--- roots, path indexes or document values. The database API is Append4.KV.
-module AppStorage (Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit,getValue,putValue,deleteValue,values,recordsAt,rangeValues,getOfflineValue) where
+module AppStorage (Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit,getValue,putValue,deleteValue,values,recordsAt,KeyRange(..),rangeValues,getOfflineValue) where
+import Data.Maybe (maybeToList)
 import Append4.KV (Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit)
 import qualified Append4.KV as K
 import qualified Append4.Key as Key
@@ -17,7 +16,7 @@ fieldRows store key = do
  let root=Key.rootKey key
  exact<-K.getValue store root
  rest<-K.values store (root<>"/")
- pure(M.fromList(maybe [] (\v->[(root,v)]) exact++rest))
+ pure(M.fromList(maybeToList ((root,) <$> exact)++rest))
 getValue :: Store -> Text -> IO (Maybe Value)
 getValue store key = transaction store (fieldRows store key >>= Key.unflatten key)
 putValue :: Store -> Text -> Value -> IO ()
@@ -39,8 +38,10 @@ recordsAt depth store prefix = transaction store $ do
   let key=T.intercalate "/"(map Key.unescape(T.splitOn "/" root))
   value<-Key.unflatten key(M.fromList rows) >>= maybe(fail "Missing application fields") pure
   pure(key,value)
-rangeValues :: Store -> Text -> Text -> Int -> IO [(Text,Value)]
-rangeValues store lower upper limit = do
+data KeyRange = KeyRange Text Text
+
+rangeValues :: Store -> KeyRange -> Int -> IO [(Text,Value)]
+rangeValues store (KeyRange lower upper) limit = do
  rows<-K.rangeValues store (prefixKey lower)(prefixKey upper)limit
  forM rows $ \(key,atom)->do
   value<-F.unflatten(M.singleton [] atom)

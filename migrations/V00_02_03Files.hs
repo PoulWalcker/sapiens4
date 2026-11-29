@@ -1,5 +1,3 @@
--- v00.02.03 settings: complete UTF-8 keys mapped directly to typed values.
--- Earlier bytes are retained verbatim; old codecs are migration readers only.
 module V00_02_03Files (readValue,writeValue,migrateConfig,migrateIdentity) where
 import qualified V00_02_02Files as Old
 import qualified Append4.Flat as F
@@ -12,12 +10,15 @@ import qualified Data.Map.Strict as M
 import System.Directory
 import System.FilePath
 
+identityFile :: FilePath
+identityFile = "corpora-identity.json"
+
 magic :: B.ByteString
 magic = "SAPIENS-SINGLE-KEY-3\NUL"
 readValue :: FromJSON a => FilePath -> a -> IO a
 readValue path def = do
  let sidecar=replaceExtension path "typed"
- selected <- if takeFileName path=="corpora-identity.json" then do
+ selected <- if takeFileName path==identityFile then do
   present<-doesFileExist sidecar
   pure(if present then sidecar else path)
   else pure path
@@ -57,7 +58,7 @@ migrateConfig root = do
  when exists $ do
   linked<-pathIsSymbolicLink clients
   when linked(fail "Refusing linked preference migration")
-  listDirectory clients >>= mapM_ (\name->when(takeExtension name==".json")(migrateFile(clients </> name)))
+  listDirectory clients >>= mapM_ (\name->when(isExtensionOf "json" name)(migrateFile(clients </> name)))
 migrateIdentity :: FilePath -> IO ()
 migrateIdentity path = do
  let sidecar=replaceExtension path "typed"
@@ -66,8 +67,6 @@ migrateIdentity path = do
   present<-doesFileExist path
   when present $ do
    bytes<-B.readFile path
-   -- Fresh v3 workspaces already have the current representation. Only old
-   -- identities need the frozen reader and a fingerprint-preserving sidecar.
    if magic `B.isPrefixOf` bytes then void(readValue path Null)
     else do
      Old.migrateIdentity path

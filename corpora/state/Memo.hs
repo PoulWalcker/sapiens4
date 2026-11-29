@@ -18,7 +18,7 @@ import qualified Data.Text.Encoding as TE
 import System.Directory
 import System.FilePath
 import Types
-import NoteTemplate (renderMemo)
+import NoteTemplate (Owner(..), renderMemo)
 
 escape :: Text -> Text
 escape = T.concatMap (\c -> fromMaybe (T.singleton c) (lookup c [('&',"&amp;"),('<',"&lt;"),('>',"&gt;"),('"',"&quot;"),('\'',"&#x27;")]))
@@ -36,7 +36,7 @@ ensureMemo root name purpose = do
  link <- pathIsSymbolicLink p `catch` (\(_ :: IOException) -> pure False)
  unless (exists || link) $ do
   createDirectoryIfMissing True root
-  writeText p (renderMemo name purpose "notes: []")
+  writeText p (renderMemo (Owner name purpose) "notes: []")
 
 memoMetadata :: FilePath -> IO Value
 memoMetadata root = work `catch` (\(APIError _ e) -> pure (obj [("path",str (T.pack p)),("error",str e),("revision",str "invalid")]))

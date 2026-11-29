@@ -1,11 +1,9 @@
--- v00.01.99 -> v00.02.00. All layout conversion for this release lives here.
--- Sources are retained verbatim; no customer file is removed or overwritten.
 module V00_02_00 where
 import MigrationVersion (AppVersion(..))
 import qualified Append4 as A
 import Control.Exception
 import Control.Monad
-import NoteTemplate (renderMemo)
+import NoteTemplate (Owner(..), renderMemo)
 import qualified Data.Text.IO as TIO
 import System.IO
 import qualified Data.ByteString as B
@@ -26,6 +24,9 @@ import V00_01_99
 sourceVersion, targetVersion :: AppVersion
 sourceVersion = AppVersion "v00.01.99"
 targetVersion = AppVersion "v00.02.00"
+
+progressFile :: FilePath
+progressFile = "progress.json"
 
 put :: T.Text -> Value -> Value -> Value
 put key value (Object fields) = Object (KM.insert (K.fromText key) value fields)
@@ -74,8 +75,11 @@ corpora root store = withDatabase (root </> "corpora.sqlite3") $ \db -> do
   rows db table >>= mapM_ (\row -> do
    value <- document row
    sequenceId <- numberText (field "sequence" row)
-   let key = if table=="scheduled_routines" then "routine_sch_"<>T.justifyRight 5 '0' sequenceId else "legacy-"<>T.justifyRight 20 '0' sequenceId
-   save (prefix<>key) (if table=="scheduled_routines" then put "id" (String key) value else value))
+   let routine = case table of
+        "scheduled_routines" -> True
+        _ -> False
+       key = if routine then "routine_sch_"<>T.justifyRight 5 '0' sequenceId else "legacy-"<>T.justifyRight 20 '0' sequenceId
+   save (prefix<>key) (if routine then put "id" (String key) value else value))
  forM_ ["attachments","group_attachments"] $ \table -> rows db table >>= mapM_ (\row -> do
   owner <- textField "agent" row
   key <- textField "id" row
@@ -104,7 +108,7 @@ corpora root store = withDatabase (root </> "corpora.sqlite3") $ \db -> do
         ("remote-device.json","local/device"),("remote-relay.json","local/relay")] $ \(path,key) -> optional root path (save key)
  walkJSON root "agentpy/corpora/archive" (const True) $ \relative value ->
   save ("audit/"<>portable (dropExtension relative)) value
- walkJSON root "uploads" ((=="progress.json") . takeFileName) $ \relative value -> case splitDirectories relative of
+ walkJSON root "uploads" ((==progressFile) . takeFileName) $ \relative value -> case splitDirectories relative of
   [owner,"voice",recording,"progress.json"] -> save ("voice/"<>T.pack owner<>"/"<>T.pack recording) value
   _ -> pure ()
  receiptsPath <- safePath root "remote-receipts.sqlite3"
@@ -114,14 +118,12 @@ corpora root store = withDatabase (root </> "corpora.sqlite3") $ \db -> do
   ident <- textField "id" row
   digest <- textField "hash" row
   reply <- case field "reply" row of Null -> pure Null; String raw -> json raw; _ -> fail "Invalid receipt reply"
-  -- Keep the original hash version. Compatibility checks live in migrations.
   save ("receipts/"<>room<>"/"<>ident) (object ["hash" .= digest,"reply" .= reply,"legacy" .= True,"created" .= field "created" row]))
  normalizePreferences store
  normalizeRoutines store
  normalizeRelays root store
  normalizeAvatars store
 
--- This is an app-version transformation, not a startup-time repair.
 normalizePreferences :: A.Store -> IO ()
 normalizePreferences store = do
  saved <- A.getValue store "Preferences/singleton"
@@ -129,7 +131,6 @@ normalizePreferences store = do
   let panel = field "panel" prefs
       next = if panel==String "mindmap" then String "notes" else if panel `elem` map String ["cron","log"] then String "chat" else panel
   A.putValue store "Preferences/singleton" (put "panel" next prefs)
-  -- Preserve obsolete fields as well: removing them is unnecessary for readers.
 
 integer :: Value -> Integer
 integer v = case fromJSON v of Success n -> n; Error _ -> 0
@@ -145,7 +146,7 @@ walkJSON root base accept action = do
   path <- safePath root (base </> relative)
   directory <- doesDirectoryExist path
   if directory then listDirectory path >>= mapM_ (walk . (relative </>))
-  else when (takeExtension path==".json" && accept relative) (readJSON path >>= action relative)
+  else when (isExtensionOf "json" path && accept relative) (readJSON path >>= action relative)
 
 relay :: FilePath -> A.Store -> IO ()
 relay source store = withDatabase source $ \db -> do
@@ -163,7 +164,6 @@ relay source store = withDatabase source $ \db -> do
   room <- textField "room" value
   frame <- textField "body" value >>= json
   putRow "messages" (room<>"/"<>ordered (integer (field "id" value))) (put "frame" frame value)
- -- AUTOINCREMENT may be higher than every surviving message after ACKs.
  sequences <- query_ db "SELECT seq FROM sqlite_sequence WHERE name='messages'" :: IO [Only Integer]
  save "sequence" (toJSON (maximum (0 : map fromOnly sequences ++ map (integer . field "id") messages)))
  rows db "corpora" >>= mapM_ (\value -> textField "address" value >>= \address -> save ("corpora/"<>address) value)
@@ -189,7 +189,14 @@ normalizeRelays :: FilePath -> A.Store -> IO ()
 normalizeRelays root store = do
  saved <- maybe (object []) id <$> A.getValue store "local/registry"
  when (field "relay_servers" saved==Null) $ do
-  let builtin ident name url = object ["id" .= (ident::T.Text),"name" .= (name::T.Text),"address" .= (url<>"/beta"),"available" .= True,"archived" .= False,"builtin" .= True,"connection" .= object ["format" .= ("sapiens-relay-connection-v1"::T.Text),"relay" .= (url::T.Text),"beta" .= True]]
+  let builtin ident name url = object
+       [ "id" .= (ident::T.Text)
+       , "name" .= (name::T.Text)
+       , "address" .= (url<>"/beta")
+       , "available" .= True
+       , "archived" .= False
+       , "builtin" .= True
+       , "connection" .= object ["format" .= ("sapiens-relay-connection-v1"::T.Text),"relay" .= (url::T.Text),"beta" .= True] ]
       initial=[builtin "sapiens-beta" "Sapiens4 beta" "https://remote-relay.sapiens4.ai",builtin "utana-beta" "Utana beta" "https://remote-relay.utana.group"]
       locals=case fromJSON (field "locals" saved) of Success xs -> xs; Error _ -> []
       folders="":map (("corporas" </>) . T.unpack) locals
@@ -205,8 +212,6 @@ normalizeRelays root store = do
     pure (if null existing then servers++[row] else servers,if null folder then field "id" row else selected)) (initial,String "sapiens-beta") folders
   A.putValue store "local/registry" (put "relay_servers" (object ["servers" .= servers,"selected" .= selected,"revision" .= (1::Int),"beta_accepted" .= False]) saved)
 
--- A completed staging file is reusable only for the exact same source bytes.
--- This catches an old app being reopened between migration attempts.
 corporaFingerprint :: FilePath -> IO Value
 corporaFingerprint root = do
  let top=["corpora.sqlite3","corpora.sqlite3-wal","corpora.sqlite3-journal",
@@ -243,13 +248,12 @@ migrateNotes root owner agent = do
   sources <- filterM doesFileExist =<< mapM (safePath root . (folder </>)) ["Notes.yaml","Notes.md"]
   forM_ (take 1 sources) $ \source -> do
    raw <- TIO.readFile source
-   let content=if takeExtension source==".md" then "notes: "<>jsonString raw else raw
+   let content=if isExtensionOf "md" source then "notes: "<>jsonString raw else raw
        name=case field "name" agent of String value -> value; _ -> ""
        role=case field "role" agent of String value -> value; _ -> ""
-   -- Add a new document atomically, retaining the original YAML/Markdown.
    bracketOnError (openTempFile (takeDirectory target) ".migration-notes-")
     (\(temporary,handle) -> hClose handle >> removeFile temporary) $ \(temporary,handle) -> do
-     TIO.hPutStr handle (renderMemo name role content)
+     TIO.hPutStr handle (renderMemo (Owner name role) content)
      hClose handle
      renameFile temporary target
  where jsonString = TE.decodeUtf8 . L.toStrict . encode

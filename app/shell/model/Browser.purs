@@ -21,7 +21,7 @@ editing value = A.elem value.tag ["INPUT","TEXTAREA","SELECT"]
 type URL = {href :: String, origin :: String, protocol :: String, host :: String, path :: String, search :: String, hash :: String, username :: String, password :: String}
 
 url :: String -> String -> URL
-url base value = decodeURL $ B.parseURL base value
+url base value = decodeURL $ B.parseURL (B.BaseURL base) value
 
 decodeURL :: Json -> URL
 decodeURL value = {href:D.s "href" value,origin:D.s "origin" value,protocol:D.s "protocol" value,host:D.s "host" value,path:D.s "path" value,search:D.s "search" value,hash:D.s "hash" value,username:D.s "username" value,password:D.s "password" value}

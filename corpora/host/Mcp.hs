@@ -8,11 +8,10 @@ import Data.Aeson hiding (pairs)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.ByteString.Lazy.Char8 as BL
 import Data.Char (isAlphaNum)
-import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-import qualified Data.Text.Encoding as TE
 import qualified Network.HTTP.Client as H
+import Network.HTTP.Types.Method (Method)
 import Network.HTTP.Types.Status (statusCode)
 import System.IO
 
@@ -58,8 +57,16 @@ tools =
  , Tool "sapis" "List the Sapis of one corpora with role, busy state and open workspace tabs." [corpora] $ \endpoint args -> do
     state <- within endpoint args "GET" "/api/state" Nothing
     let tabs owner = [select ["id","title","url","path"] tab | tab <- items (get (get (get state "preferences") "workspaces") owner) "tabs"]
-    pure (arr [merge (select ["id","name","role"] row) (obj [("chief",Bool (get row "id" == get state "main_agent_id")),("busy",Bool (any (working (at row "id")) (items state "turns"))),("tabs",arr (tabs (at row "id")))]) | row <- items state "agents", get row "retired" /= Bool True])
- , Tool "chat" "Read the latest turns of one Sapi (input, output, status). Use it to follow a reply after send; with wait it first waits until the Sapi has no queued or running turn." [corpora,sapi,("limit",property "integer" "Number of turns, 1 to 50, default 10"),("wait",property "integer" "Seconds to wait for running work to finish, 0 to 120, default 0")] $ \endpoint args -> do
+        summary row = obj
+         [ ("chief",Bool (get row "id" == get state "main_agent_id"))
+         , ("busy",Bool (any (working (at row "id")) (items state "turns")))
+         , ("tabs",arr (tabs (at row "id"))) ]
+    pure (arr [merge (select ["id","name","role"] row) (summary row) | row <- items state "agents", get row "retired" /= Bool True])
+ , Tool "chat" ("Read the latest turns of one Sapi (input, output, status). Use it to follow a reply after send; "
+     <> "with wait it first waits until the Sapi has no queued or running turn.")
+    [ corpora, sapi
+    , ("limit",property "integer" "Number of turns, 1 to 50, default 10")
+    , ("wait",property "integer" "Seconds to wait for running work to finish, 0 to 120, default 0") ] $ \endpoint args -> do
     owner <- ident args "sapi"
     let limit = let n = int (get args "limit") in if n <= 0 then 10 else min 50 n
         settle remaining = do
@@ -98,7 +105,7 @@ callTool endpoint params = do
 ident :: Value -> Text -> IO Text
 ident args key = let value = at args key in require (not (T.null value) && T.all (\c -> isAlphaNum c || c `elem` ("-_" :: String)) value) 400 ("Provide a valid " <> key <> " id") >> pure value
 
-within :: Endpoint -> Value -> Text -> Text -> Maybe Value -> IO Value
+within :: Endpoint -> Value -> Method -> Text -> Maybe Value -> IO Value
 within endpoint args method path body = do
  corpora <- ident args "corpora"
  request endpoint method ("/api/host/corpora/" <> corpora <> path) body
@@ -106,11 +113,18 @@ within endpoint args method path body = do
 working :: Text -> Value -> Bool
 working owner turn = at turn "agent" == owner && case fromJSON (get turn "status") of Success status -> activeStatus status; _ -> False
 
-request :: Endpoint -> Text -> Text -> Maybe Value -> IO Value
+request :: Endpoint -> Method -> Text -> Maybe Value -> IO Value
 request (Endpoint url manager withVersion) method path body = withVersion $ do
  base <- H.parseRequest (url <> T.unpack path)
- response <- H.httpLbs base { H.method = TE.encodeUtf8 method, H.requestHeaders = maybe [] (const [("Content-Type","application/json"),("X-Sapiens-Local","1")]) body, H.requestBody = H.RequestBodyLBS (maybe "" encode body), H.responseTimeout = H.responseTimeoutMicro 30000000, H.redirectCount = 0 } manager
+ let (headers,payload) = case body of
+      Nothing -> ([],BL.empty)
+      Just value -> ([("Content-Type","application/json"),("X-Sapiens-Local","1")],encode value)
+ response <- H.httpLbs base
+  { H.method = method, H.requestHeaders = headers, H.requestBody = H.RequestBodyLBS payload
+  , H.responseTimeout = H.responseTimeoutMicro 30000000, H.redirectCount = 0 } manager
  let code = statusCode (H.responseStatus response)
-     value = fromMaybe Null (decode (H.responseBody response))
+     raw = H.responseBody response
+     decoded = if BL.null raw then Right Null else eitherDecode raw
+     value = either (const Null) id decoded
  when (code < 200 || code >= 300) $ failure code (if T.null (at value "error") then "Sapiens4 host answered HTTP " <> T.pack (show code) else at value "error")
- pure value
+ either (\problem -> failure 502 ("Sapiens4 host sent invalid JSON: " <> T.pack problem)) pure decoded

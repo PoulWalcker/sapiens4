@@ -8,7 +8,9 @@ import qualified AppStorage as App
 import qualified Data.Map.Strict as Map
 import qualified V00_02_00 as Upgrade
 import qualified V00_02_03Files as NewFiles
-import Control.Concurrent (threadDelay)
+import Control.Concurrent.MVar (newEmptyMVar, takeMVar)
+import Foreign.StablePtr (newStablePtr)
+import Text.Read (readMaybe)
 import System.IO (stdout, hFlush)
 import Control.Exception
 import Control.Monad
@@ -27,7 +29,9 @@ main :: IO ()
 main = do
  args <- getArgs
  case args of
-  ["at",path,number] -> bracket (A.openStore path) A.closeStore $ \store -> A.snapshotAt store (read number) >>= L.putStrLn . encode . fmap A.entries
+  ["at",path,number] -> do
+   point <- snapshotNumber number
+   bracket (A.openStore path) A.closeStore $ \store -> A.snapshotAt store point >>= L.putStrLn . encode . fmap A.entries
   ["duplicate",path] -> bracket (A.openStore path) A.closeStore $ \store -> do
     result <- A.submit store (A.Transaction "customer-id" [] [A.Set "document" Null]) >>= A.await
     unless (result==A.Duplicate) (fail "Duplicate ledger lost")
@@ -44,14 +48,19 @@ main = do
   ["raw",path] -> dumpNew (K.openStore path)
   ["prior-history",path] -> Convert.readPriorHistory path >>= L.putStrLn . encode
   ["history03",path] -> bracket (K.openStore path) K.closeStore (K.history >=> L.putStrLn . encode)
-  ["at03",path,number] -> bracket (K.openStore path) K.closeStore $ \store -> K.snapshotAt store (read number) >>= L.putStrLn . encode . fmap K.entries
-  ["record-at03",path,number,key] -> bracket (K.openStore path) K.closeStore $ \store -> do
-   snap<-K.snapshotAt store(read number) >>= maybe(fail "Missing historical snapshot") pure
+  ["at03",path,number] -> do
+   point <- snapshotNumber number
+   bracket (K.openStore path) K.closeStore $ \store -> K.snapshotAt store point >>= L.putStrLn . encode . fmap K.entries
+  ["record-at03",path,number,key] -> snapshotNumber number >>= \point -> bracket (K.openStore path) K.closeStore $ \store -> do
+   snap<-K.snapshotAt store point >>= maybe(fail "Missing historical snapshot") pure
    Key.unflatten (Data.Text.pack key)(K.entries snap) >>= L.putStrLn . encode
   ["record03",path,key] -> App.getOfflineValue path (Data.Text.pack key) >>= L.putStrLn . encode
-  [mode,root] | mode `elem` ["identity03","identity02"] -> do
+  [mode,root] | Just layout <- identityLayout mode -> do
    let path=root </> "corpora-identity.json"
-   (if mode=="identity03" then NewFiles.writeValue else TypedFiles.writeValue) path(object ["version" .= (1::Int),"corpora_id" .= ("00000000-0000-4000-8000-000000000001"::Data.Text.Text)])
+       write = case layout of
+        Identity03 -> NewFiles.writeValue
+        Identity02 -> TypedFiles.writeValue
+   write path(object ["version" .= (1::Int),"corpora_id" .= ("00000000-0000-4000-8000-000000000001"::Data.Text.Text)])
    bracket(Migrations.openCorpora root)K.closeStore(const(pure()))
    NewFiles.readValue path Null >>= L.putStrLn . encode
   ["files03",root] -> NewFiles.migrateConfig root >> NewFiles.readValue (root </> "storage.json") Null >>= L.putStrLn . encode
@@ -74,7 +83,7 @@ main = do
     A.putValue store versionKey (String (versionText currentVersion))
     putStrLn "READY"
     hFlush stdout
-    forever (threadDelay 1000000)
+    awaitTermination
   ["seed",path,input] -> do
    entries <- L.readFile input >>= either fail pure . eitherDecode
    bracket (A.openStore path) A.closeStore $ \store -> A.transaction store $
@@ -84,12 +93,29 @@ main = do
     Lifecycle.corpora s
     putStrLn "READY"
     hFlush stdout
-    forever (threadDelay 1000000))] Lifecycle.sourceVersion Lifecycle.targetVersion store
+    awaitTermination)] Lifecycle.sourceVersion Lifecycle.targetVersion store
   ["set-version",path,value] -> bracket (A.openStore path) A.closeStore $ \store -> A.putValue store versionKey (toJSON value)
   _ -> fail "corpora ROOT | relay PATH | plan PATH | set-version PATH VERSION"
  where
   dumpNew open = bracket open K.closeStore (K.readSnapshot >=> L.putStrLn . encode . K.entries)
   dump open = bracket open A.closeStore (A.readSnapshot >=> L.putStrLn . encode . A.entries)
+
+data IdentityLayout = Identity02 | Identity03
+
+identityLayout :: String -> Maybe IdentityLayout
+identityLayout mode = case mode of
+ "identity02" -> Just Identity02
+ "identity03" -> Just Identity03
+ _ -> Nothing
+
+snapshotNumber :: Read a => String -> IO a
+snapshotNumber number = maybe (fail ("Invalid snapshot number " <> number)) pure (readMaybe number)
+
+awaitTermination :: IO a
+awaitTermination = do
+ killed <- newEmptyMVar
+ _ <- newStablePtr killed
+ takeMVar killed
 
 checkPlan :: FilePath -> IO ()
 checkPlan path = bracket (A.openStore path) A.closeStore $ \store -> do
@@ -120,11 +146,12 @@ checkPlan path = bracket (A.openStore path) A.closeStore $ \store -> do
 
 checkScalar :: FilePath -> IO ()
 checkScalar path = bracket (K.openStore path) K.closeStore $ \store -> do
+ let recordKey="record/id"
  let value=object ["a/b" .= object ["~i0" .= ([Null,object [],Array mempty,Bool False]::[Value])],"" .= ("value"::Data.Text.Text)]
  App.putValue store "record/id" value
  App.getValue store "record/id" >>= \actual->unless(actual==Just value)(fail "record round trip")
- rows<-K.values store "record/id"
- when(any((=="record/id").fst)rows)(fail "Nonempty document root persisted")
+ rows<-K.values store recordKey
+ when(any((==recordKey).fst)rows)(fail "Nonempty document root persisted")
  App.putValue store "record/id" (object ["name" .= ("updated"::Data.Text.Text)])
  changed<-K.values store "record/id/"
  unless(changed==[("record/id/name",F.TextAtom "updated")])(fail "Old scalar keys retained")

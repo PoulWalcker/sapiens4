@@ -136,7 +136,7 @@ registryRoute registry identity method path input = do
     else failure 404 "Not found"
    pure (200,encode value,"application/json")
  else case target of
-  LocalTarget service _ -> Service.dispatch Telemetry.Direct service method path prepared
+  LocalTarget service _ -> Service.dispatch Telemetry.Direct service (Service.Route method path) prepared
   RemoteTarget client -> do
    result@(status,body,_) <- clientRequest client method path prepared
    registryLock registry $ do

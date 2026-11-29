@@ -40,7 +40,11 @@ saveAttachment, updateAttachment :: Service -> Value -> IO ()
 saveAttachment s v = saveValue s ("attachments/"<>at v "agent"<>"/"<>at v "id") v
 updateAttachment s v = saveAttachment s v >> notifyChange s
 pendingVoices :: Service -> IO [Value]
-pendingVoices s = take 1 . filter (\v -> at v "kind"=="voice" && at v "transcript_status"=="pending" && not (boolean (get v "cancelled"))) . map snd <$> A.recordsAt 2 (serviceStore s) "attachments/"
+pendingVoices s = take 1 . filter pendingVoice . map snd <$> A.recordsAt 2 (serviceStore s) "attachments/"
+ where
+ pendingVoice v = case (at v "kind" :: Text, at v "transcript_status" :: Text) of
+  ("voice","pending") -> not (boolean (get v "cancelled"))
+  _ -> False
 message :: Service -> Text -> Text -> [Value] -> IO ()
 message s i t as = saveValue s ("messages/"<>i) (obj [("input",str t),("attachments",arr as)])
 record :: Service -> [Text] -> Text -> Text -> Value -> Text -> Maybe Text -> IO ()
@@ -70,7 +74,6 @@ projectTurn owner state turn = TurnProjection status origin owners actor output
  actor=if status==Queued then if has origin "routine" then "system" else text (get origin "author" `fallback` str "admin") else owner
  output=listToMaybe [get m "content" | m<-items (stateJSON state) "chat",get m "turn"==toJSON (turnId turn),at m "role"=="agent"]
 
--- Persist completed turn summaries once; the active state is the working set.
 project :: Service -> Text -> IO ()
 project s a = do
  state <- agentState s a
@@ -80,7 +83,7 @@ project s a = do
   old <- loadValue s ("turns/"<>i) empty
   when (get old "status" /= str status) $
    record s (projectionOwners p) i ("call."<>status) (obj [("previous",get old "status"),("origin",projectionOrigin p),("error",get turn "error"),("warning",get turn "warning")]) (projectionActor p) (Just (at turn "agency_kind"))
-  audit <- readArchive s a ("runs/"<>i)
+  audit <- readArchive s (ArchiveKey a ("runs/"<>i))
   let output=fromMaybe (get audit "output" `fallback` get old "output") (projectionOutput p)
   saveValue s ("turns/"<>i) (merge turn (obj [("agent",str a),("status",str status),("output",output),("error",get turn "error" `fallback` get turn "warning")]))
 turns :: Service -> IO [Value]

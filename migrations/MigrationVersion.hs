@@ -1,4 +1,3 @@
--- Public app/data versions are independent of installer UUIDs and domain schemas.
 module MigrationVersion where
 import Data.Text (Text)
 newtype AppVersion = AppVersion Text deriving (Eq, Ord, Show)

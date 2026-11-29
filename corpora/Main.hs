@@ -104,6 +104,9 @@ repository = do
    let runtime=takeDirectory (takeDirectory (takeDirectory executable))
    assets <- doesFileExist (runtime</>"app/shell/index.html")
    canonicalizePath (if assets then runtime else if here then cwd else runtime)
+idleReportMicros :: Int
+idleReportMicros = 5000000
+
 hostMain :: FilePath -> [String] -> IO ()
 hostMain root args = do
  when ("--help" `elem` args || "-h" `elem` args) $ putStrLn "Usage: sapiens4 [--port PORT] [--data-dir DIRECTORY] [--open]" >> exitSuccess
@@ -112,8 +115,8 @@ hostMain root args = do
  port <- validated (parseIntegerOption "--port" "4174" args)
  require (port>=0 && port<=65535) 400 "Port must be between 0 and 65535"
  directory <- externalStoragePath =<< case optionValue "--data-dir" args of
-  Just "" -> failure 400 "Data directory must not be empty"
-  Just path -> makeAbsolute path
+  Just path | null path -> failure 400 "Data directory must not be empty"
+            | otherwise -> makeAbsolute path
   Nothing -> do
    source <- doesFileExist (root</>"corpora/Main.hs")
    if source then
@@ -144,7 +147,7 @@ hostMain root args = do
              Just _ -> Nothing
              Nothing -> Just problem
             reportIdle action = do
-             result <- tryJust synchronous (timeout 5000000 action)
+             result <- tryJust synchronous (timeout idleReportMicros action)
              reply $ case result of
               Right (Just True) -> Update.Quiet
               Right (Just False) -> Update.Busy

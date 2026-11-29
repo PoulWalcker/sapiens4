@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE CPP #-}
-module Service (Service, APIError(..), openService, busyService, prepareService, prepareUpdatedService, startService, closeService, serviceRoot, attachEndpoint, dispatch, corporaIdentity) where
+module Service (Service, APIError(..), openService, busyService, prepareService, prepareUpdatedService, startService, closeService, serviceRoot, attachEndpoint, Route(..), dispatch, corporaIdentity) where
 
 import Control.Concurrent
 import Admission
@@ -204,13 +204,15 @@ savePreferences s d = do
  let current=merge prefs (if has d "attachment_drafts" then put "attachment_drafts" (obj drafts) d else d)
  DB.saveSingleton s DB.Preferences current
  pure (obj [("saved",Bool True),("preferences",current)])
-dispatch :: Telemetry.RequestTransport -> Service -> Text -> Text -> Maybe Value -> IO (Int,BL.ByteString,Text)
-dispatch _ s "PUT" "/api/model-settings" body = do
+data Route = Route Text Text
+
+dispatch :: Telemetry.RequestTransport -> Service -> Route -> Maybe Value -> IO (Int,BL.ByteString,Text)
+dispatch _ s (Route "PUT" "/api/model-settings") body = do
  requested <- decodeValue 400 (fromMaybe Null body)
  Provider.validateModelSettingsDraft s requested
  saved <- locked s (saveModelSettings s requested)
  pure (200,encode saved,"application/json; charset=utf-8")
-dispatch transport s method target body = locked s $ do
+dispatch transport s (Route method target) body = locked s $ do
  let (path,query)=T.breakOn "?" target; parts=filter (not . T.null) (T.splitOn "/" path); write=method `elem` ["POST","PUT"]; d=fromMaybe Null body
  when write $ require (case d of Object _->True; _->False) 400 "Expected a JSON object"
  cfg <- corporaSettings s
@@ -258,7 +260,7 @@ dispatch transport s method target body = locked s $ do
   ("POST",["api","agents",a,"control"]) -> json 200 (withActor s a Nothing (Mgt.control s a d))
   ("GET",["api","agents",a,"turns",tid,"audit"]) -> json 200 $ do
    void (DB.agent s a)
-   record <- readArchive s a ("runs/"<>tid)
+   record <- readArchive s (ArchiveKey a ("runs/"<>tid))
    require (record/=empty) 404 "Unknown turn audit"
    pure record
   ("POST",["api","agents",a,"turns",tid,action]) -> json 200 (E.turnAction s a tid action)

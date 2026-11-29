@@ -60,8 +60,9 @@ eventName event = case event of
  TelemetryConsentChanged _ -> "telemetry_consent_changed"
 
 metadataValue :: Key -> Value -> Value
-metadataValue key (Object fields) = maybe Null id (KM.lookup key fields)
-metadataValue _ _ = Null
+metadataValue key value = maybe Null id $ do
+ Object fields <- pure value
+ KM.lookup key fields
 
 category :: [Text] -> Value -> Text
 category allowed (String value) | value `elem` allowed = value
@@ -77,7 +78,9 @@ parseClientContext value@(Object _) = Just (ClientContext kind family platform i
  kind = category ["native","browser","installed_webapp"] (metadataValue "client_kind" value)
  family = category ["desktop","phone","tablet"] (metadataValue "client_device_family" value)
  platform = category clientOSCategories (metadataValue "client_os" value)
- identity = if kind=="native" then parseDeviceIdentity (metadataValue "source_device_id" value) (metadataValue "source_device_id_source" value) else Nothing
+ identity = case kind of
+  "native" -> parseDeviceIdentity (metadataValue "source_device_id" value) (metadataValue "source_device_id_source" value)
+  _ -> Nothing
 parseClientContext _ = Nothing
 
 clientContextFields :: Maybe ClientContext -> Object
@@ -92,6 +95,12 @@ clientOSCategories = ["windows","macos","linux","android","ios","ipados"]
 requestMetadata :: RequestTransport -> Maybe ClientContext -> Object
 requestMetadata transport value = KM.insert "request_transport" (String name) (clientContextFields value)
  where name = case transport of Direct -> "direct"; Remote -> "remote"; UnknownTransport -> "unknown"
+
+originPath :: B.ByteString
+originPath = BC.pack "/"
+
+consentNoticeMicros :: Int
+consentNoticeMicros = 1000000
 
 queueLimit, batchDelayMicros, requestTimeoutMicros, contextReserveBytes :: Int
 queueLimit = 100
@@ -152,7 +161,7 @@ openTelemetryUsing create runtime choice = do
      Saved on _ = initial
  parsed <- try $ forM endpoint $ \url -> do
   request <- parseRequest url `catch` \(e::HttpException) -> ioError (userError (displayException e))
-  unless (secure request && B.null (queryString request) && path request=="/") (fail "Telemetry requires an HTTPS origin")
+  unless (secure request && B.null (queryString request) && path request==originPath) (fail "Telemetry requires an HTTPS origin")
   pure request
  let (request,status) = case parsed of
       Left (e::IOException) -> (Nothing,Disabled (T.pack (displayException e)))
@@ -264,7 +273,7 @@ saveConsent explicit telemetry on = mask $ \restore -> do
     row <- eventValue time (TelemetryConsentChanged on) Nothing KM.empty
     if on then enqueue telemetry epoch row else when wasReporting $ forM_ credentials $ \auth -> do
      context <- batchContext telemetry auth
-     void $ timeout 1000000 $ post telemetry epoch False eventsPath (Just auth) (batchEnvelope context [row]))
+     void $ timeout consentNoticeMicros $ post telemetry epoch False eventsPath (Just auth) (batchEnvelope context [row]))
     `catch` \(_::IOException) -> pure ()
    pure (Right ())
 
@@ -339,14 +348,19 @@ post telemetry epoch expected route credentials value = withMVar (deliveryLock t
  Nothing -> pure Unavailable
  Just request -> do
   let authorized = maybe id (\(Credentials ident password) -> applyBasicAuth (TE.encodeUtf8 ident) (TE.encodeUtf8 password)) credentials
-      outgoing = authorized request {path=BC.pack route,method="POST",requestBody=RequestBodyLBS (encode value),requestHeaders=[("Content-Type","application/json")],responseTimeout=responseTimeoutMicro requestTimeoutMicros,redirectCount=0,checkResponse = \_ _ -> pure ()}
+      outgoing = authorized request
+       { path=BC.pack route, method="POST", requestBody=RequestBodyLBS (encode value)
+       , requestHeaders=[("Content-Type","application/json")]
+       , responseTimeout=responseTimeoutMicro requestTimeoutMicros, redirectCount=0
+       , checkResponse = \_ _ -> pure () }
   let send = timeout requestTimeoutMicros $ (do
        http <- manager telemetry
        active <- atomically $ permitted telemetry epoch expected
        if not active then pure Unavailable else withResponse outgoing http $ \response -> do
         body <- brReadSome (responseBody response) (fromIntegral requestByteLimit)
         let code = statusCode (responseStatus response)
-        pure $ if code `elem` [401,403] then Rejected else if code>=200 && code<300 then Received (maybe Null id (decode body)) else Unavailable)
+        let reply = if BL.null body then Right Null else eitherDecode body
+        pure $ if code `elem` [401,403] then Rejected else if code>=200 && code<300 then either (const Unavailable) Received reply else Unavailable)
        `catch` \(_::HttpException) -> pure Unavailable
       revoked = atomically (permitted telemetry epoch expected >>= check . not)
   either (const Unavailable) (maybe Unavailable id) <$> race revoked send

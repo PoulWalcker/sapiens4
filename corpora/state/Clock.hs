@@ -1,4 +1,3 @@
--- One host clock for periodic application workers. Storage commits independently.
 module Clock (Clock, start, stop, subscribe) where
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async

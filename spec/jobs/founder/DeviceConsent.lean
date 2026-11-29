@@ -129,8 +129,6 @@ private def Mailbox.awaitEnvelope (box : Mailbox) (token : String) (privateText 
       requireThat "private content visible to relay" (privateText.all (!message.compress.contains ·))
       return some frame
 
--- The fixture owns its phone keys. Tests never read the application's saved
--- credentials or depend on their storage representation.
 private def Mailbox.acknowledge (box : Mailbox) : IO Unit := do
   for entry in ← box.entries box.deviceToken do
     let id ← IO.ofExcept <| entry.getObjVal? "id"
@@ -140,7 +138,7 @@ private def Mailbox.acknowledge (box : Mailbox) : IO Unit := do
 
 private def fixturePhone (authority : Host) (browser : CryptoWindow) (qr : Json) : IO (Mailbox × Json × String) := do
   let keys ← browser (json% {operation: "keypair"})
-  let config := (qr.setObjVal! "private" (keys.getObjValD "secretKey")).setObjVal! "public" (keys.getObjValD "publicKey")
+  let config := qr.mergeObj (json% {"private": $(keys.getObjValD "secretKey"), "public": $(keys.getObjValD "publicKey")})
   let box ← IO.ofExcept do
     return Mailbox.mk (← stringField qr "relay")
       ("/api/rooms/" ++ (← stringField qr "room") ++ "/messages") (← stringField qr "token")
@@ -192,7 +190,6 @@ def processRedeliveredRemoteWorkOnce : IO Unit := withRelay fun relay admin =>
       let (box, config, identity, path) ← withCryptoHost hostDir fun authority => do
         let (box, config, identity) ← fixturePhone authority browser (← invitationFor authority relay admin)
         return (box, config, identity, "/api/agents/" ++ (← authority.chief) ++ "/messages")
-      -- A browser request with a five-minute validity window survives fixture restarts.
       let frame ← browser (json% {operation: "request", config: $(config), body: {
         kind: "request", op: "api", method: "POST", path: $(path), corpora_id: $(identity), data: {text: $(message)}}})
       let enqueue := do

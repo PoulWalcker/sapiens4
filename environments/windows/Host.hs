@@ -10,6 +10,7 @@ import Control.Monad
 import Data.Aeson
 import Data.Char (toUpper)
 import Data.IORef
+import Data.List (stripPrefix)
 import Data.Maybe
 import DataRoot (configDirectory, defaultDataDirectory, externalStoragePath, StorageChoice(..), containedPath)
 import Network.HTTP.Client
@@ -50,6 +51,11 @@ data ServerProcess = ServerProcess
   }
 
 data HostPaths = HostPaths { dataPath :: FilePath, runtimePath :: FilePath }
+
+errorDrainMicros, gracefulStopMicros, forcedStopMicros :: Int
+errorDrainMicros = 250000
+gracefulStopMicros = 10000000
+forcedStopMicros = 5000000
 
 desktopArgs :: [String] -> [String]
 desktopArgs = concatMap split
@@ -124,10 +130,10 @@ launchHost host command = mask $ \restore -> do
       putMVar readiness result
       case result of
         Left _ -> pure ()
-        Right _ -> (forever (hGetLine output >>= \line -> when (take 8 line == "UPDATE: ") (writeChan reply (drop 8 line)))) `catch` \(_ :: IOException) -> pure ()
+        Right _ -> (forever (hGetLine output >>= \line -> forM_ (stripPrefix "UPDATE: " line) (writeChan reply))) `catch` \(_ :: IOException) -> pure ()
     writeIORef (serverProcess host) (Just owned {outputReader=Just drain,errorReader=Just collect})
     restore (takeMVar readiness >>= either (\e -> do
-      void (timeout 250000 (waitCatch collect))
+      void (timeout errorDrainMicros (waitCatch collect))
       bytes <- readIORef recent
       unless (BS.null bytes) $ handle (\(_ :: IOException) -> pure ()) $ do
         folder <- configDirectory
@@ -153,7 +159,6 @@ watchHost host recover = mask_ $ do
         OpenExtHandle root _ -> signaled root
         OpenHandle root -> signaled root
         ClosedHandle _ -> pure True
-      -- Poll the borrowed root handle only while process keeps it open.
       signaled root = (==ProcessExited) <$> pollProcess root
       awaitExit = do
         exited <- poll
@@ -183,10 +188,10 @@ stopServer server = mask_ $ do
     stop = do
       let input = processInput server
       (hPutStrLn input hostStopLine >> hFlush input >> hClose input) `catch` \(_ :: IOException) -> pure ()
-      result <- timeout 10000000 (waitForJobExit (processHandle server))
+      result <- timeout gracefulStopMicros (waitForJobExit (processHandle server))
       when (isNothing result) $ do
         terminateProcess (processHandle server)
-        confirmed <- timeout 5000000 (waitForJobExit (processHandle server))
+        confirmed <- timeout forcedStopMicros (waitForJobExit (processHandle server))
         when (isNothing confirmed) $ ioError $ userError "The application server could not be stopped"
       pure (result == Just ExitSuccess)
 

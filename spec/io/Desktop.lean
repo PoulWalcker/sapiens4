@@ -130,7 +130,6 @@ def withWindow (executable : FilePath) (arguments : Array String)
 
 def withDesktop (directory : FilePath) (use : Desktop → IO Unit) : IO Unit := withDesktopConfig fun config => do
   let root ← repoRoot
-  -- These jobs exercise an existing workspace, not first-run storage selection.
   withHost directory fun _ => pure ()
   let launch := fun executable arguments => do
     withWindow executable arguments ((← fixtureEnvironment directory).push ("SAPIENS_CONFIG_DIR", some config.toString)) use

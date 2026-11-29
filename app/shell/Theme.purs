@@ -10,6 +10,8 @@ main :: Effect Unit
 main = do
   environment <- N.environment
   setup <- N.rootAttribute "data-setup"
-  saved <- if setup == "true" then pure "" else N.storageRead "sapi-color-theme"
+  saved <- case setup of
+    "true" -> pure ""
+    _ -> N.storageRead "sapi-color-theme"
   let theme = if A.elem saved ["dark", "light"] then saved else if D.b "dark" environment then "dark" else "light"
-  N.setAttribute "html" "data-theme" theme
+  N.setAttribute (N.Selector "html") (N.Attribute "data-theme") theme

@@ -26,19 +26,19 @@ import qualified System.Posix.IO as Posix
 import qualified System.Posix.Unistd as Posix
 #endif
 
--- The caller holds host.lock, including for managed children. No workers have
--- started yet. Registered migrations are compiled into every shipped binary.
 openCorpora :: FilePath -> IO App.Store
 openCorpora root = do
  store <- openVersioned A.defaultOptions (root </> "corpora.lmdb") (root </> "corpora.sqlite3") (Upgrade.corpora root) (Upgrade.corporaFingerprint root) Lifecycle.corpora
  TypedFiles.migrateIdentity (root </> "corpora-identity.json") `onException` App.closeStore store
  pure store
 
--- Keep accepting explicit old --db paths. The source always remains untouched.
+sqliteMagic :: B.ByteString
+sqliteMagic = "SQLite format 3\NUL"
+
 openRelay :: FilePath -> IO App.Store
 openRelay requested = do
  exists <- doesFileExist requested
- sqlite <- if exists then withBinaryFile requested ReadMode (\h -> (=="SQLite format 3\NUL") <$> B.hGet h 16) else pure False
+ sqlite <- if exists then withBinaryFile requested ReadMode (\h -> (==sqliteMagic) <$> B.hGet h 16) else pure False
  let legacyName = takeExtension requested `elem` [".sqlite3",".sqlite",".db"]
      legacyPath = sqlite || not exists && legacyName
      target = if legacyPath then (if legacyName then replaceExtension requested "lmdb" else requested<.>"lmdb") else requested
@@ -49,8 +49,6 @@ openVersioned :: A.Options -> FilePath -> FilePath -> (A.Store -> IO ()) -> IO V
 openVersioned options target source convert fingerprint cleanup = do
  createDirectoryIfMissing True (takeDirectory target)
  void(Old.safePath(takeDirectory target)(takeFileName(target<>".single-migration.lock")))
- -- The outer app lock excludes active writers. This lock spans both versioned
- -- format publication steps, including recovery after a rename.
  bracket (tryLockFile (target<>".single-migration.lock") Exclusive >>= maybe (fail "Another single-key migration is running") pure) unlockFile $ \_ -> do
   forM_ [target,target<>".v00.02.02",target<>".v00.02.03.staging"] $ \p -> void(Old.safePath(takeDirectory target)(takeFileName p))
   Single.recover target
@@ -77,8 +75,6 @@ openPreviousVersioned options target source convert sourceFingerprint cleanup = 
   legacy <- doesFileExist source
   unless published $ when legacy $ do
    let staging=target++".migrating"
-   -- The reserved staging file is resumable. Its version is committed together
-   -- with all converted keys. No partially converted file is ever published.
    fingerprint <- sourceFingerprint
    Flat.recover staging
    oldStage <- doesFileExist staging >>= \exists -> if exists then A.isLegacyStorage staging else pure False
@@ -112,17 +108,15 @@ openPreviousVersioned options target source convert sourceFingerprint cleanup = 
          , A.entries = M.insert versionKey (String (versionText Flat.targetVersion)) (A.entries expected) } else expected
    actual <- bracket (A.openStoreWith options staging) A.closeStore A.readSnapshot
    unless (actual==verified) $ fail "Migration read-back verification failed; originals retained"
-   -- Both files are on the same volume. Sync the directory after publication.
    renameFile staging target
    syncDirectory (takeDirectory target)
-  -- Never let an old app silently open a newer layout.
   when published $ do
    marker <- bracket (tryLockFile (target<.>"lock") Exclusive >>= maybe (fail "Store is already open") pure) unlockFile $ \_ ->
     A.getOfflineValue target versionKey
    case marker of
     Just (String value) -> void (either fail pure (plan steps (AppVersion value) Flat.targetVersion))
     Nothing | legacy -> fail "Both unversioned LMDB and legacy storage exist; refusing to guess which is authoritative"
-    Nothing -> pure () -- pre-versioning PR91 LMDB: already the target layout
+    Nothing -> pure ()
     _ -> fail "Invalid persisted app version"
   when published $ do
    oldFormat <- A.isLegacyStorage target
@@ -147,12 +141,11 @@ storedVersion store = A.getValue store versionKey >>= \saved -> case saved of
 
 syncDirectory :: FilePath -> IO ()
 #ifdef mingw32_HOST_OS
-syncDirectory _ = pure () -- LMDB synchronously flushes data; rename is same-volume.
+syncDirectory _ = pure ()
 #else
 syncDirectory path = bracket (Posix.openFd path Posix.ReadOnly Posix.defaultFileFlags) Posix.closeFd Posix.fileSynchronise
 #endif
 
--- Backup inspection must work before conversion too, without modifying sources.
 readRegistry :: FilePath -> IO (Maybe Value)
 readRegistry root = do
  database <- Old.safePath root "corpora.lmdb"

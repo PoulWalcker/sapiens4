@@ -31,10 +31,11 @@ main = do
   createDirectoryIfMissing True platformBuild
   callProcess "windres" ["-I",root</>"environments/windows",root</>"environments/windows/resources.rc","-O","coff","-o",platformBuild</>"windows-resources.o"]
  let cabal options = callProcess "cabal" (["--project-file="<>root</>"build/cabal.project","--builddir="<>build]++options)
- cabal (["build"]++buildFlags++map ("exe:"++) (filter (/="sapiens-windows") targets)++
+ let windowsHost = "sapiens-windows"
+ cabal (["build"]++buildFlags++map ("exe:"++) (filter (/=windowsHost) targets)++
   ["--ghc-options=-optc-mmacosx-version-min=13.0 -optl-mmacosx-version-min=13.0" | os=="darwin"])
  -- The desktop resource already contains the application's DPI/UAC manifest.
- when (os=="mingw32") $ cabal (["build","exe:sapiens-windows","--ghc-options=-fno-gen-manifest"]++buildFlags)
+ when (os=="mingw32") $ cabal (["build","exe:"<>windowsHost,"--ghc-options=-fno-gen-manifest"]++buildFlags)
  createDirectoryIfMissing True (root </> ".build/bin")
  createDirectoryIfMissing True (root </> ".build/domain")
  forM_ targets $ \name -> do

@@ -1,4 +1,4 @@
-module LegacyReceipt (matchesLegacyReceipt) where
+module LegacyReceipt (Receipt(..), matchesLegacyReceipt) where
 
 import Control.Applicative ((<|>))
 import Data.Aeson (Value(String), eitherDecodeStrict)
@@ -116,10 +116,13 @@ shortest number = choose 1
   | coefficient `mod` 10 == 0 = normalize (coefficient `div` 10) (scale + 1)
   | otherwise = let digits = map digitToInt $ show coefficient in (digits, length digits + scale)
 
--- Old hashes cannot be rewritten without the original request plaintext.
--- Keep the frozen comparison here until the imported receipt is retired.
-matchesLegacyReceipt :: (B.ByteString -> T.Text) -> T.Text -> T.Text -> B.ByteString -> Bool
-matchesLegacyReceipt digest saved current plaintext =
- saved == current || saved == "v2:" <> current ||
- (not ("v2:" `T.isPrefixOf` saved) && B.length plaintext <= 4096 &&
+versionTwo :: T.Text
+versionTwo = "v2:"
+
+data Receipt = Receipt { savedReceipt :: T.Text, currentReceipt :: T.Text }
+
+matchesLegacyReceipt :: (B.ByteString -> T.Text) -> Receipt -> B.ByteString -> Bool
+matchesLegacyReceipt digest (Receipt saved current) plaintext =
+ saved == current || saved == versionTwo <> current ||
+ (not (versionTwo `T.isPrefixOf` saved) && B.length plaintext <= 4096 &&
   either (const False) ((==saved) . digest) (legacyJSON plaintext))

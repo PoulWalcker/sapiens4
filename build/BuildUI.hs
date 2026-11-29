@@ -55,7 +55,11 @@ buildUI root = do
    sources <- either (failure 500 . T.pack) pure (eitherDecodeStrict (TE.encodeUtf8 (T.pack sourceJSON)))
    createDirectoryIfMissing True output
    tool "purs" (["compile"] ++ (sources::[String]) ++ [root</>"app/**/*.purs","--output",output</>"modules"])
-  forM_ [("Sapiens.Main","app.js"),("Sapiens.ServiceWorker","sw.js"),("Sapiens.Guest","guest.js"),("Sapiens.BrowserCrypto","remote-crypto.js"),("Sapiens.VoiceWorklet","voice-worklet.js"),("Sapiens.Theme","theme.js"),("Sapiens.Setup","setup.js"),("Sapiens.ClientPreferences","preferences.js")] $ \(modName,filename) -> do
+  let bundles =
+        [ ("Sapiens.Main","app.js"), ("Sapiens.ServiceWorker","sw.js"), ("Sapiens.Guest","guest.js")
+        , ("Sapiens.BrowserCrypto","remote-crypto.js"), ("Sapiens.VoiceWorklet","voice-worklet.js")
+        , ("Sapiens.Theme","theme.js"), ("Sapiens.Setup","setup.js"), ("Sapiens.ClientPreferences","preferences.js") ]
+  forM_ bundles $ \(modName,filename) -> do
    let entry=output</>filename<>".entry.js"
    writeFile entry ("import {main} from \"./modules/"<>modName<>"/index.js\";main();\n")
    tool "esbuild" [entry,"--bundle","--minify","--format=iife","--target=es2020","--legal-comments=none","--outfile="<>output</>filename]
@@ -67,7 +71,7 @@ buildUI root = do
  command name args
   | os=="mingw32", Just entry <- lookup name [("spago","spago/bin/bundle.js"),("esbuild","esbuild/bin/esbuild")] =
      pure ("node",(root</>"build/dependencies/node_modules"</>entry):args)
-  | os=="mingw32" && name=="npm" = do
+  | os=="mingw32", "npm" <- name = do
      script <- findExecutable (name<>".cmd") >>= maybe (ioError $ userError $ "Missing build tool: "<>name) pure
      pure ("cmd.exe",["/d","/c",script]++args)
   | otherwise = pure (name,args)

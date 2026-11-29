@@ -8,7 +8,6 @@ def eraseCancelledVoiceDraftsAcrossRestart : IO Unit := IO.FS.withTempDir fun di
   let silentSecond := "UklGRiR9AABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQB9" ++
     String.ofList (List.replicate 42670 'A') ++ "=="
   let piece := fun (index : Nat) => json% {recording: $(recording), index: $(index), final: true, data: $(silentSecond)}
-  -- Persist an unfinished upload, then finish it after restarting the host.
   withHost directory fun host => do
     let owner ← host.chief
     let saved ← host.api "POST" ("/api/agents/" ++ owner ++ "/voice")

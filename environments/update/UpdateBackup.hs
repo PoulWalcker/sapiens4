@@ -42,7 +42,6 @@ backupRoots destination = UpdateRoots {dataRoot=destination </> "0", configRoot=
 managedChildren :: FilePath -> IO [FilePath]
 managedChildren root = do
  validatePath root
- -- The registry can be SQLite-era JSON or current LMDB during an upgrade.
  saved <- Migrations.readRegistry root
  names <- maybe (pure []) (either fail pure . parseEither registry) saved
  forM names $ \name -> case canonicalUUID name of

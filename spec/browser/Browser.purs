@@ -8,7 +8,7 @@ import Data.Either (either, isLeft, Either(..))
 import Data.Foldable (traverse_)
 import Data.Int as I
 import Data.Int.Bits (xor)
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Nullable (toMaybe)
 import Data.String as S
 import Data.Traversable (traverse)
@@ -20,12 +20,12 @@ import Effect.Ref as Ref
 import Effect.Uncurried (EffectFn1, EffectFn2, mkEffectFn1, mkEffectFn2, runEffectFn1, runEffectFn2)
 import Sapiens.BrowserAudio as Audio
 import Sapiens.BrowserCrypto as Crypto
+import Sapiens.BrowserDatabase as Database
 import Sapiens.BrowserNative as N
 import Sapiens.ClientPreferences as Preferences
 import Sapiens.Data as D
 import Sapiens.Main as Main
 import Sapiens.Setup as Setup
-import Unsafe.Coerce (unsafeCoerce)
 import Unsafe.Reference (unsafeRefEq)
 import Web.Event.CustomEvent as CustomEvent
 import Web.Event.Event as Event
@@ -33,15 +33,14 @@ import Web.Event.EventTarget as Target
 import Web.HTML (window)
 import Web.HTML.Window as Window
 
--- Cast only at browser FFI and mock boundaries.
-get :: forall a b. a -> String -> Effect b
-get object key = unsafeCoerce <$> N.property (unsafeCoerce object) key
+foreign import get :: forall a b. a -> String -> Effect b
+foreign import set :: forall a b. a -> String -> b -> Effect Unit
+foreign import missingText :: String
 
-set :: forall a b. a -> String -> b -> Effect Unit
-set object key value = N.setProperty (unsafeCoerce object) key (unsafeCoerce value)
+newtype Selector = Selector String
 
-property :: String -> String -> Effect Json
-property selector key = do
+property :: Selector -> String -> Effect Json
+property (Selector selector) key = do
   nodes <- N.queryAll selector
   case nodes of
     [node] -> N.property node key
@@ -76,7 +75,7 @@ preferences messages = do
   Preferences.main
   origin <- D.s "origin" <$> N.environment
   N.storageKeys >>= traverse_ N.storageRemove
-  traverse_ (\{key, value} -> void $ N.storageWrite key value)
+  traverse_ (\{key, value} -> void $ N.storageWrite (N.StorageKey key) value)
     [{key:"s4.native.storage",value:"old-root"},{key:"s4.workspace.old",value:"private"},{key:"s4.snapshot.old",value:"private"},{key:"unrelated",value:"keep"}]
   let install address saved token = callback "sapiensPreferences" $ D.array [D.text address,D.text "new-root",saved,D.text token]
       read key = do
@@ -85,28 +84,31 @@ preferences messages = do
   install origin (D.json {"sapi-color-theme":"dark","s4.active":"owner",forbidden:"drop"}) "restore-once"
   restored <- traverse read ["sapi-color-theme","s4.active","s4.workspace.old","s4.snapshot.old","unrelated","forbidden"]
   check "Restore root" restored [D.text "dark",D.text "owner",D.null,D.null,D.text "keep",D.null]
-  void $ N.storageWrite "sapi-color-theme" "light"
+  let localTheme = "light"
+      newRoot = "new-root"
+      staleDraft = "old"
+  void $ N.storageWrite (N.StorageKey "sapi-color-theme") localTheme
   install origin (D.json {"sapi-color-theme":"dark"}) "restore-once"
-  restoredOnce <- (_ == "light") <$> N.storageRead "sapi-color-theme"
+  restoredOnce <- (_ == localTheme) <$> N.storageRead "sapi-color-theme"
   before <- Ref.read messages
   install "https://untrusted.invalid" (D.json {"sapi-color-theme":"dark"}) "foreign"
   after <- Ref.read messages
   root <- N.storageRead "s4.native.storage"
-  void $ N.storageWrite "forbidden" "still-local"
+  void $ N.storageWrite (N.StorageKey "forbidden") "still-local"
   notified <- Ref.read messages
-  check "Restore token and origin" (restoredOnce && before == after && root == "new-root") true
+  check "Restore token and origin" (restoredOnce && before == after && root == newRoot) true
   check "Publish allowed preferences" (A.all (Preferences.allowed <<< D.s "key" <<< D.get "clientPreferences") notified) true
   check "Theme reporting" (A.any (\value -> D.get "clientPreferences" value == D.json {key:"sapi-color-theme",value:"light"}) notified) true
-  void $ N.storageWrite "s4.workspace.stale" "old"
+  void $ N.storageWrite (N.StorageKey "s4.workspace.stale") staleDraft
   install origin D.null "restore-snapshot"
-  keptWithoutSnapshot <- (_ == "old") <$> N.storageRead "s4.workspace.stale"
+  keptWithoutSnapshot <- (_ == staleDraft) <$> N.storageRead "s4.workspace.stale"
   install origin (D.json {"sapi-color-theme":"dark","s4.workspace.saved":"draft"}) "restore-snapshot"
   keys <- N.storageKeys
   emit "sapiens-preferences-flush" $ D.text "flush-nonce"
-  inert <- property "html" "inert"
+  inert <- property (Selector "html") "inert"
   notifications <- Ref.read messages
   emit "sapiens-preferences-resume" D.null
-  resumed <- not <<< D.flag <$> property "html" "inert"
+  resumed <- not <<< D.flag <$> property (Selector "html") "inert"
   check "Snapshot and input suspension" (keptWithoutSnapshot && not (A.elem "s4.workspace.stale" keys || A.elem "s4.active" keys) && D.flag inert && resumed) true
   let snapshots = A.filter (_ /= D.null) $ map (D.get "preferencesFlush") notifications
   check "Flush snapshot" (A.last snapshots) $ Just $ D.json {nonce:"flush-nonce",values:{"sapi-color-theme":"dark","s4.workspace.saved":"draft"}}
@@ -125,7 +127,7 @@ workers = do
               ,addEventListener: mkEffectFn2 \(_ :: String) action -> Ref.modify_ (_ + 1) added *> Ref.write action listener
               ,removeEventListener: mkEffectFn2 \(_ :: String) (_ :: Effect Unit) -> Ref.modify_ (_ + 1) removed}
             registration = fromAff $ pure {installing:worker,update: fromAff do
-              liftEffect $ void $ N.setTimer 0 $ set worker "state" state *> (join $ Ref.read listener)}
+              liftEffect $ set worker "state" state *> (join $ Ref.read listener)}
         mock serviceWorker "getRegistration" registration $ toAffE N.updateWorker
   update "activated"
   result <- attempt $ update "redundant"
@@ -199,7 +201,8 @@ observe messages = do
   malformed <- liftEffect $ E.try $ Crypto.perform "seal" $ D.json {peer:"",secret:""}
   fraction <- liftEffect $ E.try $ Crypto.perform "random" $ D.json {size:1.5}
   liftEffect do
-    check "Malformed crypto" [Crypto.unbox (unsafeCoerce D.null) "" "" "",either E.message (const "") fraction,either E.message (const "") malformed] ["","Invalid random length","Invalid encoded value"]
+    check "Malformed crypto" (Crypto.unbox missingText {nonce: "", peer: "", secret: ""}) Nothing
+    check "Malformed crypto" [either E.message (const "") fraction,either E.message (const "") malformed] ["Invalid random length","Invalid encoded value"]
     let markup = N.parseMarkup "<p id=\"one\">hello <strong>café</strong><!--ignore--></p>"
     case D.arr markup of
       [paragraph] -> do
@@ -207,7 +210,7 @@ observe messages = do
         check "Child markup" (D.get "children" paragraph) $ D.array [D.json {text:"hello "},D.json {tag:"strong",attrs:D.empty,text:"café",children:[D.json {text:"café"}],source:"<strong>café</strong>"},D.empty]
       _ -> E.throw "Expected one paragraph"
   prompted <- liftEffect $ Ref.new 0
-  stop <- liftEffect $ N.subscribe "window" "beforeinstallprompt" $ const $ pure unit
+  stop <- liftEffect $ N.subscribe (N.EventSource "window") "beforeinstallprompt" $ const $ pure unit
   event <- liftEffect $ CustomEvent.newWithOptions (Event.EventType "beforeinstallprompt") {detail:Nothing,bubbles:false,cancelable:true,composed:false}
   liftEffect do
     set event "prompt" $ fromAff $ liftEffect $ Ref.modify_ (_ + 1) prompted
@@ -227,24 +230,22 @@ observe messages = do
   origin <- liftEffect $ D.s "origin" <$> N.environment
   let cache = "sapiens-spec-" <> id
   finally (toAffE $ N.cacheDelete cache) do
-    toAffE $ N.cacheAll cache ["/favicon.svg"]
-    cached <- toAffE $ N.cacheResponse cache $ origin <> "/favicon.svg?migration=1"
-    fallback <- toAffE $ N.cacheResponse cache $ origin <> "/manifest.webmanifest"
+    toAffE $ N.cacheAll (N.CacheName cache) ["/favicon.svg"]
+    cached <- toAffE $ N.cacheResponse (N.CacheName cache) $ origin <> "/favicon.svg?migration=1"
+    fallback <- toAffE $ N.cacheResponse (N.CacheName cache) $ origin <> "/manifest.webmanifest"
     cachedStatus <- liftEffect $ get cached "status" :: Aff Int
     fallbackStatus <- liftEffect $ get fallback "status" :: Aff Int
     w <- liftEffect window
-    svg <- mock w "fetch" (fromAff $ pure cached) $ toAffE $ N.request origin "GET" "" D.empty
+    svg <- mock w "fetch" (fromAff $ pure cached) $ toAffE $ N.request origin {method: "GET", body: "", headers: D.empty}
     liftEffect $ check "Cache and fallback" (cachedStatus == 200 && fallbackStatus == 200 && S.contains (S.Pattern "<svg") (D.s "text" svg)) true
-  let access operation key value = toAffE $ N.database cache 1 ["records"] operation "records" key value
-  void $ access "put" "entry" $ D.json {text:"café 🧬"}
-  saved <- access "get" "entry" D.null
-  all <- access "getAll" "" D.null
-  void $ access "delete" "entry" D.null
-  removed <- access "get" "entry" D.null
-  invalid <- attempt $ access "invalid" "" D.null
+  let access operation = toAffE $ N.database {name: cache, version: 1, stores: ["records"]} "records" operation
+  void $ access $ Database.Put "entry" $ D.json {text:"café 🧬"}
+  saved <- access $ Database.Get "entry"
+  all <- access Database.GetAll
+  void $ access $ Database.Delete "entry"
+  removed <- access $ Database.Get "entry"
   liftEffect do
     check "IndexedDB round trip" [saved,all,removed] [D.json {text:"café 🧬"},D.json [{text:"café 🧬"}],D.null]
-    check "Invalid storage operation" (isLeft invalid) true
     preferences messages
   sound
   pure $ D.bool true
@@ -265,15 +266,15 @@ verify = do
   check "Alice key vector" a "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo="
   check "Bob key vector" b "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08="
   open (D.json {sender:a,nonce,ciphertext}) >>= flip (check "NaCl ciphertext vector") (D.text plaintext)
-  check "NaCl empty message" (Crypto.box "" nonce b alice) "JTkSHY4jTmUtZR+kyM/4gA=="
+  check "NaCl empty message" (Crypto.box "" {nonce, peer: b, secret: alice}) "JTkSHY4jTmUtZR+kyM/4gA=="
   traverse_ (\message -> do
     let plain = N.base64Encode message
     frame <- Crypto.perform "seal" $ D.json {secret:alice,peer:b,plaintext:plain}
     open frame >>= flip (check "Host round trip") (D.text plain)
     let n = D.s "nonce" frame
         cipher = D.s "ciphertext" frame
-    check "Client decryption" (Crypto.unbox cipher n a bob) message
-    check "Matching encryption" (Crypto.box message n b alice) cipher
+    check "Client decryption" (Crypto.unbox cipher {nonce: n, peer: a, secret: bob}) (Just message)
+    check "Matching encryption" (Crypto.box message {nonce: n, peer: b, secret: alice}) cipher
     bytes <- traverse (get (Crypto.decodeBytes cipher) <<< show) $ A.range 0 (N.byteLength cipher - 1)
     traverse_ (\position -> do
       let altered = N.byteKey $ D.json $ A.modifyAtIndices [position] (flip xor 1) (bytes :: Array Int)
@@ -284,7 +285,7 @@ verify = do
     wrong <- Crypto.randomBytes 32
     rejects "Wrong key" $ Crypto.perform "open" $ D.json {secret:wrong,peer:a,frame})
     ["","Remote control ✓ 👩🏽‍💻",S.joinWith "" $ A.replicate 16384 "x"]
-  let rejectsBox label n peer = check label (toMaybe $ Crypto.attemptValue \_ -> Crypto.box "work" n peer alice) Nothing
+  let rejectsBox label n peer = check label (toMaybe $ Crypto.attemptValue \_ -> Crypto.box "work" {nonce: n, peer, secret: alice}) Nothing
   rejectsBox "Low-order peer" nonce $ N.byteKey $ D.json $ A.replicate 32 0
   short <- Crypto.randomBytes 23
   rejectsBox "Wrong nonce length" short b
@@ -306,11 +307,12 @@ cryptoRequest input = case D.s "operation" input of
     id <- N.uuid
     now <- N.now
     let body = D.merge (D.get "body" input) $ D.json {v: "sapiens-remote-box-v1", room: D.s "room" config, direction: "phone-to-desktop", id, expires: now / 1000.0 + 300.0}
-    pure $ D.json {sender: D.s "public" config, nonce, ciphertext: Crypto.box (D.encode body) nonce (D.s "desktop" config) (D.s "private" config)}
+    pure $ D.json {sender: D.s "public" config, nonce, ciphertext: Crypto.box (D.encode body) {nonce, peer: D.s "desktop" config, secret: D.s "private" config}}
   "response" -> do
     let config = D.get "config" input
         frame = D.get "frame" input
-    pure $ D.parse $ Crypto.unbox (D.s "ciphertext" frame) (D.s "nonce" frame) (D.s "desktop" config) (D.s "private" config)
+    let sealing = {nonce: D.s "nonce" frame, peer: D.s "desktop" config, secret: D.s "private" config}
+    pure $ maybe D.null D.parse $ Crypto.unbox (D.s "ciphertext" frame) sealing
   _ -> E.throw "Unknown operation"
 
 setup :: Ref.Ref (Array Json) -> String -> Effect Json
@@ -323,18 +325,18 @@ setup messages action = do
       w <- window
       terms <- get w "setTermsState"
       runEffectFn2 (terms :: EffectFn2 Json Json Unit) (D.bool false) (D.text "terms-v1")
-      N.setAttribute "#terms-consent" "aria-label" "Accept terms"
+      N.setAttribute (N.Selector "#terms-consent") (N.Attribute "aria-label") "Accept terms"
     "picked" -> callback "storagePicked" $ D.text "C:\\Users\\Ada\\Sapiens"
     "error" -> callback "storageError" $ D.text "Try another folder"
     _ -> pure unit
-  disabled <- D.flag <$> property "#get-started" "disabled"
+  disabled <- D.flag <$> property (Selector "#get-started") "disabled"
   check ("Consent: " <> action) disabled $ not $ A.elem action ["accepted","picked","error"]
   notifications <- Ref.read messages
-  let submissions = A.filter (\entry -> D.s "storage" entry == "existing") notifications
+  let submissions = A.filter (\entry -> D.get "storage" entry == D.text "existing") notifications
   case action of
-    "setup" -> property "main" "hidden" >>= flip (check "Visible setup") (D.bool false)
-    "picked" -> property "#storage-directory" "textContent" >>= flip (check "Folder label") (D.text "…/Ada/Sapiens")
-    "error" -> property "#error" "textContent" >>= flip (check "Storage recovery") (D.text "Try another folder")
+    "setup" -> property (Selector "main") "hidden" >>= flip (check "Visible setup") (D.bool false)
+    "picked" -> property (Selector "#storage-directory") "textContent" >>= flip (check "Folder label") (D.text "…/Ada/Sapiens")
+    "error" -> property (Selector "#error") "textContent" >>= flip (check "Storage recovery") (D.text "Try another folder")
     "submitted" -> check "Setup submission" submissions [D.json {storage:"existing",directory:"C:\\Users\\Ada\\Sapiens",terms_accepted:true,terms_version:"terms-v1"}]
     "legal" -> do
       check "Consent gating" (A.length submissions) 1
@@ -345,16 +347,16 @@ setup messages action = do
 main :: Effect Unit
 main = do
   environment <- N.environment
-  if D.s "hash" environment /= "#spec" then Main.main
+  if D.get "hash" environment /= D.text "#spec" then Main.main
   else do
-    N.removeAttribute "#spec-controls" "hidden"
-    N.styleSheet "fixture" "body{overflow:auto}textarea{display:block}"
+    N.removeAttribute (N.Selector "#spec-controls") (N.Attribute "hidden")
+    N.styleSheet (N.StyleId "fixture") "body{overflow:auto}textarea{display:block}"
     messages <- Ref.new []
     w <- window
     set w "webkit" {messageHandlers: {browser: {postMessage: mkEffectFn1 \value -> Ref.modify_ (_ <> [value]) messages}}}
     launchAff_ $ toAffE N.startHostCrypto
-    N.listen "#spec-request" "input" $ const do
-      raw <- property "#spec-request" "value"
+    N.listen (N.Selector "#spec-request") "input" $ const do
+      raw <- property (Selector "#spec-request") "value"
       let request = D.parse $ D.str raw
       unless (D.get "id" request == D.null) do
         let input = D.get "input" request

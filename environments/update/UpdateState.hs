@@ -196,7 +196,10 @@ assertDataAvailable = check True
       fail "This Data Root has an unfinished Sapiens update. Launch its original installed shortcut to recover."
     _ -> when ownsLock (removeFile (directory </> reservationName))
   let container = takeDirectory directory
-  when (map toLower (takeFileName container) == "corporas" && UUID.fromString (takeFileName directory) /= Nothing) $
+  let childCorpora = case map toLower (takeFileName container) of
+       "corporas" -> UUID.fromString (takeFileName directory) /= Nothing
+       _ -> False
+  when childCorpora $
    check False (takeDirectory container)
 
 installationOf :: FilePath -> IO (Maybe (FilePath,Version))
@@ -207,7 +210,7 @@ installationOf executable = do
   ("darwin","sapiens4":"bin":".build":"runtime":"Resources":"Contents":"Sapiens4.app":rest) -> managed rest
   ("mingw32",name:bin:build:runtime:rest)
    | map (map toLower) [name,bin,build,runtime] == ["sapiens4.exe","bin",".build","runtime"] -> managed rest
-  ("mingw32",name:rest) | map toLower name == "sapiens4.exe" -> managed rest
+  ("mingw32",name:rest) | "sapiens4.exe" <- map toLower name -> managed rest
   _ -> pure Nothing
  where
  managed (name:parent:root@(_:_)) | equalFilePath parent "versions" =

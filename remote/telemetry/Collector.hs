@@ -176,7 +176,7 @@ collectorApplication collector req respond = do
  let reply status value = respond (responseLBS status [(hContentType,"application/json")] (encode value))
      errorReply status reason = reply status (object ["error" .= (reason::Text)])
      config = collectorConfig collector
- if requestMethod req/="POST" then errorReply status405 "POST required"
+ if requestMethod req/=methodPost then errorReply status405 "POST required"
  else if rawPathInfo req==BC.pack enrollPath then do
   ident <- UUID.toText <$> UUID.nextRandom
   reply status201 (toJSON (Credentials ident (TE.decodeUtf8 (passwordFor (collectorSecret collector) ident))))

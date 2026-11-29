@@ -74,7 +74,21 @@ instance ToJSON ModelSelection where
  toJSON choice = obj [("provider",str (providerName (selectionProvider choice))),("model",str (selectionModel choice)),("effort",str (selectionEffort choice))]
 
 data Run = Run { runOwner :: AgentId, runId :: RunId, runSlot :: Int, runCancel :: IORef Bool, runProcess :: MVar (Maybe ProcessHandle), runActivity :: IORef Value, runDeadline :: Word64, runModelConfig :: ModelSelection }
-data Service = Service { serviceAdmission :: Admission, serviceRoot :: FilePath, repositoryRoot :: FilePath, serviceGuard :: MVar (), serviceFileLock :: FileLock, serviceStopping :: IORef Bool, serviceWorker :: MVar (Maybe (Async ())), serviceRuns :: MVar (Map RunId Run), serviceLease :: IORef (Maybe (AgentId, RunId)), serviceEndpoint :: IORef Text, servicePulse :: IORef Value, serviceActors :: MVar (Map ThreadId (Text,Maybe Text)), serviceStore :: A.Store, serviceClock :: Clock.Clock
+data Service = Service
+  { serviceAdmission :: Admission
+  , serviceRoot :: FilePath
+  , repositoryRoot :: FilePath
+  , serviceGuard :: MVar ()
+  , serviceFileLock :: FileLock
+  , serviceStopping :: IORef Bool
+  , serviceWorker :: MVar (Maybe (Async ()))
+  , serviceRuns :: MVar (Map RunId Run)
+  , serviceLease :: IORef (Maybe (AgentId, RunId))
+  , serviceEndpoint :: IORef Text
+  , servicePulse :: IORef Value
+  , serviceActors :: MVar (Map ThreadId (Text,Maybe Text))
+  , serviceStore :: A.Store
+  , serviceClock :: Clock.Clock
  , serviceRevision :: TVar Integer, updateSubscribers :: TVar Int, snapshotFiles :: IORef (Set FilePath)
  , serviceVoicePieces :: IORef (Map (Text,Text) Word64)
  , serviceTelemetry :: IORef (Maybe Telemetry.Telemetry), serviceCorporaId :: Text }
@@ -170,10 +184,12 @@ loadValue :: FromJSON a => Service -> Text -> a -> IO a
 loadValue s key def = A.getValue (serviceStore s) key >>= maybe (pure def) (decodeValue 500)
 saveValue :: ToJSON a => Service -> Text -> a -> IO ()
 saveValue s key = A.putValue (serviceStore s) key . toJSON
-readArchive :: Service -> Text -> Text -> IO Value
-readArchive s a key = loadValue s ("audit/"<>a<>"/"<>key) empty
-writeArchive :: Service -> Text -> Text -> Value -> IO ()
-writeArchive s a key = saveValue s ("audit/"<>a<>"/"<>key)
+data ArchiveKey = ArchiveKey Text Text
+
+readArchive :: Service -> ArchiveKey -> IO Value
+readArchive s (ArchiveKey a key) = loadValue s ("audit/"<>a<>"/"<>key) empty
+writeArchive :: Service -> ArchiveKey -> Value -> IO ()
+writeArchive s (ArchiveKey a key) = saveValue s ("audit/"<>a<>"/"<>key)
 afterCommit :: Service -> IO () -> IO ()
 afterCommit = A.afterCommit . serviceStore
 modifyState :: Service -> Text -> (Value -> Value) -> IO ()

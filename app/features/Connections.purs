@@ -24,7 +24,16 @@ import Sapiens.IdleTabs as IdleTabs
 
 data Pairing = NoPairing | LocalPairing String | RemotePairing R.Transport
 
-type Runtime = { idleTabs :: IdleTabs.Timers, updates :: Updates.Updates, clients :: Ref.Ref (O.Object R.Transport), credentials :: Ref.Ref (O.Object Json), camera :: Ref.Ref (Maybe B.Camera), pairing :: Ref.Ref Pairing, persistedSnapshot :: Ref.Ref (Maybe {key :: String, content :: X.SnapshotContent}), telemetryHeartbeat :: Ref.Ref Number, telemetryChecked :: Ref.Ref {at :: Number, host :: String} }
+type Runtime =
+  { idleTabs :: IdleTabs.Timers
+  , updates :: Updates.Updates
+  , clients :: Ref.Ref (O.Object R.Transport)
+  , credentials :: Ref.Ref (O.Object Json)
+  , camera :: Ref.Ref (Maybe B.Camera)
+  , pairing :: Ref.Ref Pairing
+  , persistedSnapshot :: Ref.Ref (Maybe {key :: String, content :: X.SnapshotContent})
+  , telemetryHeartbeat :: Ref.Ref Number
+  , telemetryChecked :: Ref.Ref {at :: Number, host :: String} }
 type Registry = { records :: Array X.Corpora, localAvailable :: Boolean }
 
 create :: Effect Runtime
@@ -45,15 +54,15 @@ read key = D.parse <$> B.storageRead key
 
 write :: String -> Json -> Effect Boolean
 write key value = do
-  ok <- B.storageWrite key $ D.encode value
+  ok <- B.storageWrite (B.StorageKey key) $ D.encode value
   if ok || S.take 12 key == "s4.snapshot." then pure ok else do
     keys <- B.storageKeys
     traverse_ B.storageRemove $ A.filter (\k -> S.take 12 k == "s4.snapshot.") keys
-    B.storageWrite key $ D.encode value
+    B.storageWrite (B.StorageKey key) $ D.encode value
 
 json :: String -> String -> Json -> Aff Json
 json path method body = do
-  response <- toAffE $ B.request path method (if method == "GET" || method == "HEAD" then "" else D.encode body) $ D.json {"Content-Type": "application/json", "X-Sapiens-Local": "1"}
+  response <- toAffE $ B.request path $ {method, body: if B.bodyless method then "" else D.encode body, headers: D.json {"Content-Type": "application/json", "X-Sapiens-Local": "1"}}
   let value = D.parse $ D.s "text" response
   when (D.n "status" response < 200.0 || D.n "status" response >= 300.0) $ throwError $ error $ D.fallback "Request failed" (D.s "error" value)
   unless (D.valid value) $ throwError $ error "Invalid host response"

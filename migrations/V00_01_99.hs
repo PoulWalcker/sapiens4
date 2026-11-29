@@ -1,6 +1,3 @@
--- Frozen reader for the SQLite/JSON layout on dev at 7ae4825 (v00.01.99).
--- Only this migration reader depends on SQLite. Never open customer SQLite
--- files for writing: copy the database AND recovery journals before recovery.
 module V00_01_99 where
 import Control.Exception
 import Control.Monad
@@ -19,8 +16,9 @@ import RuntimePaths (containedPath)
 
 type Row = [(T.Text, Value)]
 field :: T.Text -> Value -> Value
-field key (Object fields) = maybe Null id (KM.lookup (K.fromText key) fields)
-field _ _ = Null
+field key value = maybe Null id $ do
+ Object fields <- pure value
+ KM.lookup (K.fromText key) fields
 textField :: T.Text -> Value -> IO T.Text
 textField key value = case field key value of
  String t | not (T.null t) -> pure t
@@ -51,7 +49,6 @@ withDatabase source action = do
     execute_ db "PRAGMA query_only=ON"
     action db
 
--- SQL identifiers below come exclusively from the frozen migration definitions.
 rows :: Connection -> String -> IO [Value]
 rows db table = do
  columns <- query_ db (fromString ("PRAGMA table_info(" ++ table ++ ")")) :: IO [(Int,T.Text,T.Text,Int,Maybe T.Text,Int)]

@@ -113,15 +113,6 @@ planPiece progress index final size
      ++ [Cut (nextPart progress + whole) rest | final, rest >= minimumTail]
  remaining = if final then 0 else rest
 
--- | The adapter: validate the request, apply the plan, save any finished voice messages.
---
--- Safe to retry at every step. A piece is applied in this order:
---   1. save each finished voice message once (keyed by recording and part number)
---   2. write the leftover audio to a NEW buffer file for the next piece
---   3. commit progress and attachment metadata together through Append4
---   4. delete the old buffer only after that commit
--- A crash before step 3 leaves the previous progress and its buffer untouched.
--- A retry after commit finds the saved parts and does not duplicate them.
 receivePiece :: Service -> Text -> Value -> IO Value
 receivePiece s a d = do
  let recording = at d "recording"
@@ -135,13 +126,13 @@ receivePiece s a d = do
  pcm <- either (failure 400) pure (pcmFromWav wav)
  let dir = recordingDir s a recording
  createDirectoryIfMissing True dir
- progress <- readProgress s a recording
+ progress <- readProgress s (VoiceRecording a recording)
  case planPiece progress index final (BS.length (pcmBytes pcm)) of
   Left problem -> failure 409 problem
   -- The phone resent a piece because the first reply was lost: answer with the voice
   -- messages that piece created the first time, so the phone still learns their ids.
   Right DuplicatePiece -> do
-   notePiece s a recording (finished progress)
+   notePiece s (VoiceRecording a recording) (finished progress)
    reply recording True . filter (createdBy index) <$> recordingParts s a recording
   Right (AppendPiece next cuts) -> do
    waiting <- readIfPresent (bufferFile dir (nextPiece progress))
@@ -151,8 +142,8 @@ receivePiece s a d = do
    (rows, leftover) <- foldM (saveCut s a recording index saved) ([], audio) cuts
    atomicBytes (bufferFile dir (nextPiece next)) (BL.fromStrict leftover)
    mask_ $ do
-    saveValue s (progressKey a recording) (progressJSON next)
-    notePiece s a recording (finished next)
+    saveValue s (progressKey (VoiceRecording a recording)) (progressJSON next)
+    notePiece s (VoiceRecording a recording) (finished next)
    afterCommit s $ do
     removeIfPresent (bufferFile dir (nextPiece progress))
     when (finished next) $ removeIfPresent (bufferFile dir (nextPiece next))
@@ -205,8 +196,8 @@ cancelRecording s a recording = do
  let dir = recordingDir s a recording
  createDirectoryIfMissing True dir
  mask_ $ do
-  saveValue s (progressKey a recording) (put "cancelled" (Bool True) (progressJSON startProgress { finished = True }))
-  notePiece s a recording True
+  saveValue s (progressKey (VoiceRecording a recording)) (put "cancelled" (Bool True) (progressJSON startProgress { finished = True }))
+  notePiece s (VoiceRecording a recording) True
  buffers <- filter (\name -> takeExtension name == ".pcm") <$> listDirectory dir
  parts <- recordingParts s a recording
  let drafts=filter draftable parts
@@ -241,15 +232,16 @@ progressJSON p = obj [("next_piece",num (nextPiece p)),("next_part",num (nextPar
 
 -- | Read saved progress strictly. Damaged or impossible state is an explicit error (logged),
 -- never silently turned into zeros, because it decides piece order and voice message numbers.
-progressKey :: Text -> Text -> Text
-progressKey owner recording = "voice/"<>owner<>"/"<>recording
-readProgress :: Service -> Text -> Text -> IO Progress
-readProgress s owner recording = do
- p <- loadValue s (progressKey owner recording) (progressJSON startProgress) >>= decodeValue 500
+data VoiceRecording = VoiceRecording Text Text
+
+progressKey :: VoiceRecording -> Text
+progressKey (VoiceRecording owner recording) = "voice/"<>owner<>"/"<>recording
+readProgress :: Service -> VoiceRecording -> IO Progress
+readProgress s (VoiceRecording owner recording) = do
+ p <- loadValue s (progressKey (VoiceRecording owner recording)) (progressJSON startProgress) >>= decodeValue 500
  require (nextPiece p>=0 && nextPart p>=0 && nextPart p<=maxParts && buffered p>=0 && buffered p<messageLimit && even (buffered p) && (not (finished p) || buffered p==0)) 500 "Voice recording state is damaged"
  pure p
 
--- Finish an interrupted cancellation before accepting new voice work.
 recoverVoice :: Service -> IO ()
 recoverVoice s = do
  saved <- A.recordsAt 2 (serviceStore s) "voice/"
@@ -346,8 +338,8 @@ whisper manager base path = do
 recentPieces :: Word64 -> M.Map (Text,Text) Word64 -> M.Map (Text,Text) Word64
 recentPieces now = M.filter (\lastPiece -> now - lastPiece < 60 * 1000000000)
 
-notePiece :: Service -> Text -> Text -> Bool -> IO ()
-notePiece s owner recording closed = do
+notePiece :: Service -> VoiceRecording -> Bool -> IO ()
+notePiece s (VoiceRecording owner recording) closed = do
  now <- getMonotonicTimeNSec
  atomicModifyIORef' (serviceVoicePieces s) $ \pieces ->
   let key = (owner,recording)

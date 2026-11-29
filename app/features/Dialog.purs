@@ -24,13 +24,31 @@ import Sapiens.Work as W
 nameHelp :: String
 nameHelp = "Start with A–Z. Letters, numbers, and - _ . : # + | ( ) & $ ^ are allowed. No spaces."
 
-telemetryConsent :: String -> String -> Boolean -> (Boolean -> Action) -> V.Html
-telemetryConsent scope marker checked action = V.div "telemetry-consent"
+data ConsentScope = HostApp | ThisBrowser
+
+data ConsentMarker = Labelled | Unlabelled
+
+consentScope :: ConsentScope -> String
+consentScope scope = case scope of
+  HostApp -> "host app"
+  ThisBrowser -> "this browser"
+
+consentLabel :: ConsentScope -> String
+consentLabel scope = case scope of
+  HostApp -> "App"
+  ThisBrowser -> "Browser"
+
+telemetryConsent :: ConsentScope -> ConsentMarker -> Boolean -> (Boolean -> Action) -> V.Html
+telemetryConsent kind marker checked action = V.div "telemetry-consent"
   [V.node "label" [] [V.node "input" [V.attr "type" "checkbox",V.label $ "Share basic usage statistics for " <> scope,V.bool "checked" checked,V.check action] [],V.text "Share basic usage statistics"]
   ,V.node "details" [V.cls "telemetry-info"]
     [V.textNode "summary" [V.label "About usage statistics"] "ⓘ"
     ,V.textNode "span" [V.cls "telemetry-tooltip",V.attr "role" "tooltip"] "Shares usage counts and app/device context. No conversations, prompts, files, paths or account details."]
-  ,V.when (marker /= "") $ V.textNode "small" [] marker]
+  ,case marker of
+    Labelled -> V.textNode "small" [] (consentLabel kind)
+    Unlabelled -> V.text ""]
+  where
+  scope = consentScope kind
 
 make :: M.DialogKind -> F.Context -> M.Model -> M.Dialog
 make kind record m = {kind,title,record,fields,content,status:M.Editing,identity:m.sequence+1}
@@ -72,12 +90,31 @@ make kind record m = {kind,title,record,fields,content,status:M.Editing,identity
     Nothing -> template
     Just {head:Tuple key value,tail} -> replaceFields (S.replaceAll (S.Pattern $ "{" <> key <> "}") (S.Replacement value) template) tail
 
+fieldSet :: String -> Boolean
+fieldSet value = case value of
+  "true" -> true
+  _ -> false
+
+dialogClass :: M.DialogKind -> String
+dialogClass kind
+  | kind == M.AppMenu = "app-menu-sheet"
+  | kind == M.Models = "model-settings-dialog"
+  | otherwise = ""
+
 view :: M.Model -> V.Html
 view m = case m.dialog of
   Nothing -> V.node "dialog" [V.id "modal"] []
-  Just d -> V.node "dialog" [V.id $ if M.corporaDialog d.kind then "corpora-dialog" else "modal",V.cls $ if d.kind == M.AppMenu then "app-menu-sheet" else if d.kind == M.Models then "model-settings-dialog" else "",V.attr "aria-labelledby" "dialog-title",V.on "cancel" \e -> Link e CloseDialog]
+  Just d -> V.node "dialog"
+      [ V.id $ if M.corporaDialog d.kind then "corpora-dialog" else "modal"
+      , V.cls $ dialogClass d.kind
+      , V.attr "aria-labelledby" "dialog-title"
+      , V.on "cancel" \e -> Link e CloseDialog]
     [V.div (if M.corporaDialog d.kind then "corpora-menu-heading" else "modal-top") [V.span [V.cls "tiny-label"] "SAPIENS4",V.icon (if M.corporaDialog d.kind then "Close" else "Close dialog") "×" CloseDialog]
-    ,V.node "div" [V.id $ if M.corporaDialog d.kind then "corpora-dialog-body" else "modal-content"] [V.when (d.kind == M.AIProviders && not (A.null m.dialogStack)) $ V.button "ai-provider-back" "Back to model settings" CloseDialog,V.node "h2" [V.id "dialog-title",V.attr "tabindex" "-1"] [V.text $ dialogTitle d],body m d,V.textNode "p" [V.cls "corpora-feedback",V.attr "role" "status"] ((M.dialogError d))
+    ,V.node "div" [V.id $ if M.corporaDialog d.kind then "corpora-dialog-body" else "modal-content"]
+      [V.when (d.kind == M.AIProviders && not (A.null m.dialogStack)) $ V.button "ai-provider-back" "Back to model settings" CloseDialog
+      ,V.node "h2" [V.id "dialog-title",V.attr "tabindex" "-1"] [V.text $ dialogTitle d]
+      ,body m d
+      ,V.textNode "p" [V.cls "corpora-feedback",V.attr "role" "status"] ((M.dialogError d))
       ,V.when (not (M.remote m) && (M.activeRecord m).location == X.Local && A.elem d.kind [M.AIProviders,M.Computer] && M.dialogError d /= "") $ V.button "button" "Check again" $ OnboardingPoll d.identity]
     ,V.when (d.kind == M.Models) $ V.div "model-save-row"
       [V.textNode "span" [V.cls "model-hint",V.attr "role" "status",V.attr "aria-live" "polite"] $ case d.content of
@@ -100,8 +137,8 @@ body m d = case d.kind of
   M.AppMenu -> V.node "nav" [V.label "Corpora menu"]
     [V.button "app-menu-row" "Workspace & settings" $ OpenDialog M.WorkspaceSettings F.NoRecord
     ,V.button "app-menu-row" "Shared computer" $ OpenDialog M.Computer F.NoRecord
-    ,V.when (not $ M.remote m) $ telemetryConsent "host app" (if m.env.native then "" else "App") m.telemetryEnabled TelemetryConsent
-    ,V.when (not m.env.native) $ telemetryConsent "this browser" (if M.remote m then "" else "Browser") m.browserTelemetryEnabled BrowserTelemetryConsent
+    ,V.when (not $ M.remote m) $ telemetryConsent HostApp (if m.env.native then Unlabelled else Labelled) m.telemetryEnabled TelemetryConsent
+    ,V.when (not m.env.native) $ telemetryConsent ThisBrowser (if M.remote m then Unlabelled else Labelled) m.browserTelemetryEnabled BrowserTelemetryConsent
     ,V.when (m.telemetryError /= "") $ V.p "" m.telemetryError]
   M.WorkspaceSettings -> V.div "workspace-settings"
     [V.node "nav" [V.label "Workspace settings"]
@@ -138,7 +175,8 @@ body m d = case d.kind of
     ,input "Name" F.Name [V.bool "required" true,V.attr "maxlength" "24",V.attr "aria-describedby" "name-help",V.attr "autocomplete" "off"]
     ,V.node "div" [V.cls "name-suggestions",V.id "name-help",V.label "Suggested names"] $ map (\name -> V.button "button" name $ Field F.Name name) suggestions <> [V.icon "More name suggestions" "↻" $ DialogCommand Intent.SuggestNames]
     ,input "Role" F.Role [V.bool "required" true,V.attr "maxlength" "60"]
-    ,if F.contextId d.record == m.snapshot.main_agent_id then V.div "settings-row" [V.text "Main orchestrator"] else select "Manager" F.Manager $ map (\a -> Tuple (a.id) (a.name <> if a.id == m.snapshot.main_agent_id then " · Main orchestrator" else "")) managers]
+    ,if F.contextId d.record == m.snapshot.main_agent_id then V.div "settings-row" [V.text "Main orchestrator"]
+      else select "Manager" F.Manager $ map (\a -> Tuple (a.id) (a.name <> managerSuffix a)) managers]
   M.GroupSettings -> form "Save Group"
     [input "Name" F.Name [V.bool "required" true,V.attr "maxlength" "60"],textarea "Purpose" F.Description 2 [V.attr "maxlength" "2000"]
     ,select "Lead" F.Lead $ map (\a -> Tuple (a.id) $ a.name) sapis
@@ -165,7 +203,15 @@ body m d = case d.kind of
     ,V.node "section" [V.id "verify-panel",V.hidden $ field F.Code == ""] [V.p "" "Approve this matching code on the host.",V.textNode "strong" [V.id "confirmation-code",V.label $ field F.Code] (field F.Code)]]
   M.HostPairing -> hostPairing m d
   M.RelayList -> relayList d
-  M.RelayAdd -> form "Save" [V.p "" "",V.link "https://github.com/aleski-green/sapiens4/blob/dev/docs/remote.md" "Deploy on GitHub ↗",input "Name" F.Name [V.bool "required" true,V.attr "maxlength" "200",V.attr "autocomplete" "off"],textarea "Connection JSON" F.Connection 6 [V.bool "required" true,V.bool "spellcheck" false,V.attr "maxlength" "4096",V.attr "placeholder" "Paste your relay.connection.json"],V.button "qr-upload" "Import JSON" $ DialogCommand Intent.ImportRelay,V.p "relay-private" "Stored privately on this desktop.",V.button "" "Cancel" $ DialogCommand Intent.BackRelay]
+  M.RelayAdd -> form "Save"
+    [V.p "" ""
+    ,V.link "https://github.com/aleski-green/sapiens4/blob/dev/docs/remote.md" "Deploy on GitHub ↗"
+    ,input "Name" F.Name [V.bool "required" true,V.attr "maxlength" "200",V.attr "autocomplete" "off"]
+    ,textarea "Connection JSON" F.Connection 6
+      [V.bool "required" true,V.bool "spellcheck" false,V.attr "maxlength" "4096",V.attr "placeholder" "Paste your relay.connection.json"]
+    ,V.button "qr-upload" "Import JSON" $ DialogCommand Intent.ImportRelay
+    ,V.p "relay-private" "Stored privately on this desktop."
+    ,V.button "" "Cancel" $ DialogCommand Intent.BackRelay]
   M.RelaySwitch -> V.div "" [V.node "dl" [V.cls "pairing-details"] [V.textNode "dt" [] "From",V.textNode "dd" [] ((F.contextChange d.record).from),V.textNode "dt" [] "To",V.textNode "dd" [] ((F.contextChange d.record).to)],V.p "" "Switching revokes all paired devices and remote corpora connections for this local app.",V.p "" "Pair all devices and reconnect all remote corpora again.",V.div "pairing-actions" [V.button "" "Cancel" $ DialogCommand Intent.BackRelay,V.control [V.disabled (M.dialogBusy d)] "Switch & revoke all" (DialogCommand Intent.ConfirmRelay)]]
   M.RelayTerms -> V.div "" [V.p "" "For sensitive work, use your own securely maintained relay.",V.p "" "Provided “as is,” without warranties. Use at your own risk.",V.p "" "To the extent permitted by law, authors, contributors, and operators disclaim liability for losses or damages from this service.",V.p "" "Non-excludable rights and liabilities remain unaffected.",V.node "label" [V.cls "relay-check"] [V.node "input" [V.attr "type" "checkbox",V.bool "checked" $ field F.Accepted == "true",V.check $ \b -> Field F.Accepted $ show b] [],V.text "I accept these beta terms."],V.div "pairing-actions" [V.button "" "Back" $ DialogCommand Intent.BackRelay,V.button "" "Use my relay" $ DialogCommand Intent.AddRelay,V.control [V.disabled $ field F.Accepted /= "true" || (M.dialogBusy d)] "Use beta" (DialogCommand Intent.AcceptRelay)]]
   M.Installation -> V.div "" [V.node "ol" [] $ map (\s -> V.textNode "li" [] (s)) (if ios then ["In Safari, tap Share.","Add to Home Screen. Open as Web App on → Add.","Open Sapiens4 from Home Screen."] else ["In Chrome, tap ⋮.","Install and create shortcut. Then tap Install.","Open Sapiens4 from Home Screen."]),V.button "" "Install Sapiens4" $ DialogCommand Intent.InstallPrompt,V.link "https://sapiens4.ai/help?q=add2homescreen" "Need help? ↗"]
@@ -182,6 +228,7 @@ body m d = case d.kind of
   windows = m.snapshot.computer.platform == "win32"
   sapis = A.filter (\a -> not (M.isGroup a || a.retired)) m.agents
   managers = A.filter (\a -> allowed [] $ a.id) sapis
+  managerSuffix a = if a.id == m.snapshot.main_agent_id then " · Main orchestrator" else ""
   allowed seen id = id == "" || id /= F.contextId d.record && not (A.elem id seen) && allowed (A.cons id seen) ((orchestration m id).manager)
   pools = [["Armin","Howl","Seneca","Socrates","Aesop","Nikola","Walt","Akira","Milo"],["Kiki","Chihiro","Sophie","Alice","Hypatia","Simone","Ada","Oprah","Arianna"],["Sage","River","Rowan","Sky","Nova","Phoenix","Ash","Robin","Aster"]]
   suggestions = map (\pool -> let available = A.filter (\name -> not $ A.any (( _ == S.toLower name) <<< S.toLower <<< _.name) m.agents) pool in fromMaybe "Sage" $ A.index (if A.null available then map (_ <> "-" <> show d.identity) pool else available) (mod d.identity $ max 1 $ A.length available)) pools
@@ -218,16 +265,18 @@ modelSettings m draft = V.div "model-settings"
     ,case choice of
       Just current -> connectionIcon current.provider
       Nothing -> V.span [] ""
-    ,select (name <> " provider") (maybe "" _.provider choice) (inherit <> map (\provider -> {value:provider.id,label:provider.name}) draft.providers)
+    ,select (name <> " provider") (maybe inheritValue _.provider choice) (inherit <> map (\provider -> {value:provider.id,label:provider.name}) draft.providers)
       (\value -> DialogCommand $ Intent.EditModel target $ if value == "" then F.InheritDefault else F.ChooseProvider value)]
     <> maybe [V.span [V.cls "model-inherited"] $ summary draft.defaults] (\current ->
       [select (name <> " model") current.model (map (\model -> {value:model.model,label:model.label}) $ F.catalogModels draft current.provider) (DialogCommand <<< Intent.EditModel target <<< F.ChooseModel)
-      ,select (name <> " effort") current.effort (maybe [] efforts $ F.catalogModel draft current) (DialogCommand <<< Intent.EditModel target <<< F.ChooseEffort)]) choice
+      ,select (name <> " effort") current.effort (maybe [cliDefault] efforts $ F.catalogModel draft current) (DialogCommand <<< Intent.EditModel target <<< F.ChooseEffort)]) choice
   summary choice = S.joinWith " · "
     [maybe choice.provider _.name $ A.find ((_ == choice.provider) <<< _.id) draft.providers
     ,maybe choice.model _.label $ F.catalogModel draft choice
     ,if choice.effort == "" then "CLI default" else choice.effort]
-  efforts model = [{value:"",label:"CLI default"}] <> map (\effort -> {value:effort,label:effort}) model.efforts
+  inheritValue = ""
+  cliDefault = {value:"",label:"CLI default"}
+  efforts model = [cliDefault] <> map (\effort -> {value:effort,label:effort}) model.efforts
 
 linuxComputer :: M.Model -> M.Dialog -> V.Html
 linuxComputer m d = V.div ""
@@ -268,7 +317,18 @@ hostPairing m d = case d.content of
     F.Paired device -> V.div "" [V.p "pairing-corpora" $ F.contextName d.record,V.node "dl" [V.cls "pairing-details"] $ A.concatMap (\(Tuple label text) -> [V.textNode "dt" [] label,V.textNode "dd" [] text]) [Tuple "Device" $ D.fallback "Not recorded" device.name,Tuple "Device info" $ D.fallback "Not recorded" $ S.joinWith " · " $ A.filter (_ /= "") [device.platform,device.client],Tuple "Paired" $ date "paired_at",Tuple "Last connected" $ date "last_connected_at"],V.div "pairing-actions" [action Intent.ReplaceHost "Replace remote",action Intent.RevokeHost "Revoke remote"]]
     F.AwaitingApproval pending -> V.div "" [V.p "" "Approve only if this code matches your remote device.",V.textNode "strong" [V.label pending.confirmation_code] pending.confirmation_code,V.control [V.disabled $ pending.confirmation_code == "" || M.dialogBusy d] "Approve device" (DialogCommand $ Intent.HostPair $ Intent.ApproveHost pending.peer)]
     F.Invited invitation
-      | invitation.expires > m.now/1000.0 -> V.div "" [V.p "" "In the installed app, choose Connect remote corpora and scan this QR.",V.node "img" [V.id "host-pair-qr",V.attr "alt" "Pairing QR",V.attr "src" d.fields.qr] [],V.p "" $ "Expires " <> B.formatDate "" D.empty d.fields.expiration,V.div "pairing-actions" [V.button "" "Show link" $ Field F.ShowLink "true",V.textNode "a" [V.id "download-pair-qr",V.attr "download" "sapiens4-pairing.png",V.attr "href" d.fields.qr] "Download QR",V.link invitation.relay "Open app ↗",action Intent.RevokeHost "Cancel invitation"],V.node "input" [V.id "host-pair-link",V.label "Pairing link",V.bool "readOnly" true,V.hidden $ d.fields.showLink /= "true",V.value $ Remote.invitationLink invitation] []]
+      | invitation.expires > m.now/1000.0 -> V.div ""
+          [ V.p "" "In the installed app, choose Connect remote corpora and scan this QR."
+          , V.node "img" [V.id "host-pair-qr",V.attr "alt" "Pairing QR",V.attr "src" d.fields.qr] []
+          , V.p "" $ "Expires " <> B.formatDate (B.Locale "") D.empty d.fields.expiration
+          , V.div "pairing-actions"
+              [ V.button "" "Show link" $ Field F.ShowLink "true"
+              , V.textNode "a" [V.id "download-pair-qr",V.attr "download" "sapiens4-pairing.png",V.attr "href" d.fields.qr] "Download QR"
+              , V.link invitation.relay "Open app ↗"
+              , action Intent.RevokeHost "Cancel invitation" ]
+          , V.node "input"
+              [ V.id "host-pair-link",V.label "Pairing link",V.bool "readOnly" true
+              , V.hidden $ not (fieldSet d.fields.showLink),V.value $ Remote.invitationLink invitation ] [] ]
       | otherwise -> V.div "" [V.p "" "Invitation expired.",action Intent.RevokeHost "Cancel invitation"]
     F.Unpaired -> V.div "pairing-actions" [action Intent.InviteHost "Show QR",V.button "" "Relay servers" $ OpenDialog M.RelayList d.record]
   date key = D.fallback "Not recorded" $ fromMaybe "" $ O.lookup key d.fields.dates
@@ -314,19 +374,21 @@ saveTask m d deleted =
   in {path:M.ownerPath m <> "/tasks" <> if existing then "/" <> B.encodeURI (F.contextId d.record) else "",method:if existing then "PUT" else "POST",body:payload,caption:if deleted then "Task deleted." else "Task saved."}
 
 
-setupButton :: M.Dialog -> String -> String -> V.Html
-setupButton d name caption = V.control [V.cls "button",V.disabled $ M.dialogBusy d] caption $ DialogCommand $ Intent.Setup name
+setupButton :: M.Dialog -> { step :: String, caption :: String } -> V.Html
+setupButton d {step, caption} = V.control [V.cls "button",V.disabled $ M.dialogBusy d] caption $ DialogCommand $ Intent.Setup step
 
 connectionIcon :: String -> V.Html
 connectionIcon slug = V.node "img" [V.cls "ai-provider-icon",V.attr "src" ("/ai-" <> slug <> ".svg"),V.attr "alt" "",V.attr "aria-hidden" "true"] []
 
-providerCopy :: String -> String -> V.Html
-providerCopy caption status = V.div "ai-provider-copy"
-  [V.textNode "strong" [] caption,V.span [V.cls "ai-provider-status"] status]
+type ProviderSummary = { slug :: String, caption :: String, status :: String }
 
-providerRow :: String -> String -> String -> V.Html -> V.Html
-providerRow slug caption status action = V.div "ai-provider-row"
-  [connectionIcon slug,providerCopy caption status,action]
+providerCopy :: ProviderSummary -> V.Html
+providerCopy summary = V.div "ai-provider-copy"
+  [V.textNode "strong" [] summary.caption,V.span [V.cls "ai-provider-status"] summary.status]
+
+providerRow :: ProviderSummary -> V.Html -> V.Html
+providerRow summary action = V.div "ai-provider-row"
+  [connectionIcon summary.slug,providerCopy summary,action]
 
 aiProvidersView :: M.Dialog -> Json -> V.Html
 aiProvidersView d value = V.div "ai-providers"
@@ -334,7 +396,7 @@ aiProvidersView d value = V.div "ai-providers"
   ,V.div "ai-provider-list" $ map row (D.rows "providers" value)
   ,V.control [V.cls "button",V.disabled $ M.dialogBusy d] "Check again" $ OnboardingPoll d.identity]
   where
-  row provider = providerRow (D.s "id" provider) (D.s "name" provider) (status provider) $
+  row provider = providerRow {slug: D.s "id" provider, caption: D.s "name" provider, status: status provider} $
     if A.elem (D.s "status" provider) ["signed_in","missing","coming_soon"] then V.text "" else V.div "ai-provider-login"
       [V.textNode "code" [] (D.s "login" provider)
       ,V.button "button" "Copy" $ Copy (D.s "login" provider) "Login command copied."]
@@ -348,12 +410,29 @@ aiProvidersView d value = V.div "ai-providers"
 computerAccess :: M.Dialog -> Json -> V.Html
 computerAccess d value = V.div "setup-screen"
   [V.p "" $ case permission of
-    "missing" -> "Computer helper missing. Reinstall Sapiens to repair it."
-    "granted" -> "Computer control enabled."
-    "denied" -> "To interact with apps on your Mac, Sapiens needs Accessibility permission."
-    "not_required" -> "Computer control works with accessible Windows apps."
+    HelperMissing -> "Computer helper missing. Reinstall Sapiens to repair it."
+    Granted -> "Computer control enabled."
+    Denied -> "To interact with apps on your Mac, Sapiens needs Accessibility permission."
+    NotRequired -> "Computer control works with accessible Windows apps."
     _ -> "Couldn't check Accessibility. Check again or open System Settings."
-  ,V.when (A.elem permission ["not_requested","denied","unavailable"]) $ setupButton d "permission" "Enable Accessibility"
-  ,V.when (permission /= "missing" && permission /= "not_required") $ setupButton d "refresh" "Check again"
-  ,V.button "button" (if A.elem permission ["not_requested","denied","unavailable"] then "Not now" else "Done") CloseDialog]
-  where permission = D.s "computer_permission" value
+  ,V.when requestable $ setupButton d {step: "permission", caption: "Enable Accessibility"}
+  ,V.when checkable $ setupButton d {step: "refresh", caption: "Check again"}
+  ,V.button "button" (if requestable then "Not now" else "Done") CloseDialog]
+  where
+  permission = computerPermission value
+  requestable = A.elem permission [NotRequested, Denied, PermissionUnavailable]
+  checkable = not (A.elem permission [HelperMissing, NotRequired])
+
+data ComputerPermission = HelperMissing | Granted | Denied | NotRequired | NotRequested | PermissionUnavailable | PermissionUnknown
+
+derive instance eqComputerPermission :: Eq ComputerPermission
+
+computerPermission :: Json -> ComputerPermission
+computerPermission value = case D.s "computer_permission" value of
+  "missing" -> HelperMissing
+  "granted" -> Granted
+  "denied" -> Denied
+  "not_required" -> NotRequired
+  "not_requested" -> NotRequested
+  "unavailable" -> PermissionUnavailable
+  _ -> PermissionUnknown

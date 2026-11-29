@@ -1,5 +1,3 @@
--- Remove application lifecycle noise from the user-facing event history.
--- The enclosing migration transaction also commits the version marker.
 module V00_02_01 (sourceVersion, targetVersion, corpora, relay) where
 import qualified Append4 as A
 import Control.Monad (forM_, when)
@@ -26,6 +24,5 @@ corpora store = do
   && K.lookup "event" row `elem` map (Just . String) ["system.started", "system.stopped"]
  lifecycle _ = False
 
--- Relay data has no activity feed; explicitly advance its compatibility marker.
 relay :: A.Store -> IO ()
 relay _ = pure ()

@@ -94,7 +94,7 @@ connect (Updates updates) address = do
           _ -> retry s backoff
     Ref.write {generation:g, connection:Reconnecting} updates.feed
     Exception.catchException (const closed) do
-      socket <- B.openSocket address (pure unit) (traverse_ announce <<< toNumber <<< D.parse) (const closed)
+      socket <- B.openSocket (B.SocketUrl address) (pure unit) (traverse_ announce <<< toNumber <<< D.parse) (const closed)
       Ref.modify_ (_ {connection=Connected socket Nothing}) updates.feed
 
 applied :: Updates -> Int -> Number -> Effect Unit

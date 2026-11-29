@@ -16,7 +16,7 @@ applyTheme settings = do
   env <- Platform.environment
   let theme = Browser.themeSettings env.dark settings
       managed = managedDocument env
-  when managed $ B.styleSheet "sapiens-document-theme" $ style theme
+  when managed $ B.styleSheet (B.StyleId "sapiens-document-theme") $ style theme
   pure $ D.bool managed
 
 managedDocument :: Environment -> Boolean

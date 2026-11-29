@@ -47,9 +47,10 @@ exchange c payload duration = withMVar (clientGuard c) $ \_ -> do
    source <- maybe (pure Nothing) (\reporter -> Telemetry.localClientContext reporter (get (get payload "data") "client_context")) (clientTelemetry c)
    pure (put "data" (put "client_context" (toJSON source) (get payload "data")) payload)
   _ -> pure payload
- context <- if at payload "kind"=="pair" then maybe (pure Nothing) Telemetry.nativeClientContext (clientTelemetry c) else pure Nothing
+ let pairing = payloadKind payload==PairKind
+ context <- if pairing then maybe (pure Nothing) Telemetry.nativeClientContext (clientTelemetry c) else pure Nothing
  let body = merge (obj ([("id",str ident),("expires",toJSON (time+duration)),("corpora_id",get (get config "corpora") "id"),("connection_id",str connection),
-             ("device_info",obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")])] ++ [("telemetry_context",toJSON context) | at payload "kind"=="pair"])) outgoing
+             ("device_info",obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")])] ++ [("telemetry_context",toJSON context) | pairing])) outgoing
  frame <- pack (clientCrypto c) (get config "private") (get config "desktop") (at config "room") PhoneToDesktop body
  let transport action = action `catch` \(APIError _ message) -> ioError (userError $ T.unpack message)
      unreachable (errorValue::SomeException) = case fromException errorValue :: Maybe SomeAsyncException of
@@ -96,6 +97,13 @@ clientRequest c method path body = do
  result <- exchange c (obj [("kind",str "request"),("op",str "api"),("method",str method),("path",str path),("data",maybe Null id body)]) 12
  raw <- if boolean (get result "binary") then BL.fromStrict <$> unb64 (get result "body") Nothing else pure (encode (get result "body"))
  pure (int (get result "status"),raw,at result "mime")
+data PayloadKind = PairKind | OtherKind deriving Eq
+
+payloadKind :: Value -> PayloadKind
+payloadKind payload = case at payload "kind" of
+ "pair" -> PairKind
+ _ -> OtherKind
+
 validateInvitation :: Double -> Value -> Validation Text
 validateInvitation time value = do
  check (at value "v"==protocol) 400 "Invalid pairing invitation"

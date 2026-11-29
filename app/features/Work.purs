@@ -102,17 +102,27 @@ tasks m view period = V.node "section" [V.cls "task-browser"] [V.node "div" [V.i
 routines :: M.Model -> N.Period -> V.Html
 routines m period = V.node "section" [V.cls "task-browser"] [V.node "div" [V.cls "task-list",V.label $ N.periodLabel period <> " scheduled routines"] $ if A.null rows then [emptyTasks (if period == N.Paused then "No paused routines" else "No planned routines") (if period == N.Paused then "Paused routines will appear here." else "Create a scheduled routine through chat.")] else map (taskRow m) rows]
   where
-  rows = map (\r -> {id:r.id,title:r.title,owner:r.owner,sender:r.owner,state:if r.paused then X.WorkPaused else X.WorkPlanned,routine:true,minutes:show $ I.floor r.minutes,prompt:r.prompt,runCount:I.floor r.runCount,meta:"Every " <> show (I.floor r.minutes) <> " minutes" <> if r.paused then "" else " · " <> B.formatDate "" D.empty r.nextDue,body:"Frequency: every " <> show (I.floor r.minutes) <> " minutes\nExecute: " <> r.prompt,result:"",error:"",taskType:""}) $ A.filter (\r -> r.owner == m.selected && r.paused == (period == N.Paused)) m.snapshot.routines
+  rows = map routineRow $ A.filter (\r -> r.owner == m.selected && r.paused == (period == N.Paused)) m.snapshot.routines
+  routineRow r =
+    { id:r.id, title:r.title, owner:r.owner, sender:r.owner
+    , state:if r.paused then X.WorkPaused else X.WorkPlanned, routine:true, minutes:show $ I.floor r.minutes
+    , prompt:r.prompt, runCount:I.floor r.runCount
+    , meta:"Every " <> show (I.floor r.minutes) <> " minutes" <> if r.paused then "" else " · " <> B.formatDate (B.Locale "") D.empty r.nextDue
+    , body:"Frequency: every " <> show (I.floor r.minutes) <> " minutes\nExecute: " <> r.prompt
+    , result:"", error:"", taskType:"" }
 
 events :: M.Model -> V.Html
 events m = V.node "section" [V.cls "event-log"] [V.div "event-columns event-head" $ map (\s -> V.span [] (s)) ["Timestamp","Actor","Entity","Event","Agency",""],V.div "event-rows" $ if A.null rows then [V.p "empty" "No events yet."] else map event rows]
   where
   rows = A.take 100 $ fromMaybe [] $ O.lookup m.selected m.snapshot.events
+  eventTime = D.json {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3}
   name id = case id of
     "admin" -> "Admin"
     "system" -> "System"
     "corpora" -> "Corpora"
     _ -> D.fallback (if S.take 12 id == "routine_sch_" then "@" <> id else id) $ fromMaybe "" $ _.name <$> X.findEntity id m.agents
   event row = let key = "event:" <> row.id in V.node "details" [V.cls "task-row event-row",V.bool "open" $ Set.member key m.expanded]
-    [V.node "summary" [V.cls "event-columns",V.on "click" \e -> Link e (ToggleExpanded key)] (map (\v -> V.span [V.attr "title" v] (v)) [B.formatDate "en-GB" (D.json {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3}) (row.timestamp),name $ row.actor,name $ row.entity,row.event,D.fallback "—" $ row.agency,"›"])
+    [V.node "summary" [V.cls "event-columns",V.on "click" \e -> Link e (ToggleExpanded key)] (map (\v -> V.span [V.attr "title" v] (v))
+      [ B.formatDate (B.Locale "en-GB") eventTime (row.timestamp)
+      , name $ row.actor, name $ row.entity, row.event, D.fallback "—" $ row.agency, "›" ])
     ,V.when (Set.member key m.expanded) $ V.textNode "pre" [] (row.details)]

@@ -270,11 +270,13 @@ execute arena view script done = do
     when (result >= 0) $ readWide (castPtr output) >>= done
   (withWide script $ \source -> call2 (core view) 29 source handler) `finally` release handler
 
-addDocumentScript :: Arena -> View -> String -> (Either String String -> IO ()) -> IO ()
+newtype ScriptId = ScriptId String
+
+addDocumentScript :: Arena -> View -> String -> (Either String ScriptId -> IO ()) -> IO ()
 addDocumentScript arena view source done = do
   handler <- completion arena "{B99369F3-9B11-47B5-BC6F-8E7895FCEA17}" $ \result identity ->
     if result < 0 then done (Left "Could not restore workspace preferences.")
-    else readWide (castPtr identity) >>= done . Right
+    else readWide (castPtr identity) >>= done . Right . ScriptId
   (withWide source $ \script -> call2 (core view) 27 script handler) `finally` release handler
 
 -- Ask the engine for the committed frame's URL and MIME type. Guest script

@@ -17,7 +17,6 @@ import Effect.Aff (Aff, Milliseconds(..), delay, try)
 import Effect.Class (liftEffect)
 import Effect.Exception (message)
 import Effect.Ref as Ref
-import Control.Monad.Rec.Class (forever)
 import Sapiens.Telemetry as Telemetry
 import Halogen as H
 import Halogen.Subscription as HS
@@ -47,39 +46,46 @@ component runtime = H.mkComponent
   }
 
 decodeUpdateNotice :: Json -> Maybe AppUpdateNotice
-decodeUpdateNotice value = case toString value of
-  Just "available" -> Just OfferAvailable
-  Just "none" -> Just OfferHidden
-  Just "updating" -> Just Preparing
-  Just "busy" -> Just Blocked
-  Just "error" -> Just Failed
+decodeUpdateNotice value = toString value >>= updateNotice
+
+updateNotice :: String -> Maybe AppUpdateNotice
+updateNotice notice = case notice of
+  "available" -> Just OfferAvailable
+  "none" -> Just OfferHidden
+  "updating" -> Just Preparing
+  "busy" -> Just Blocked
+  "error" -> Just Failed
   _ -> Nothing
 
 handle :: C.Runtime -> E.Dispatch
 handle runtime input = session input
   where
   dispatch = handle runtime
+  checkAppUpdate = do
+    m <- H.get
+    now <- liftEffect B.now
+    when (m.env.native && not (M.remote m) && now - m.appUpdateCheckedAt >= M.appUpdateCheckMillis) do
+      H.modify_ _ {appUpdateCheckedAt=now}
+      liftEffect $ B.nativeMessage $ D.json {appUpdate:"check"}
   session action = case action of
     Initialize -> do
       H.modify_ _ {feedback="Connecting…"}
       void $ H.subscribe $ const Poll <$> Updates.events runtime.updates
-      traverse_ (\(Tuple target event) -> void $ H.subscribe $ (Global <<< Browser.globalEvent event) <$> HS.makeEmitter (B.subscribe target event))
+      traverse_ (\(Tuple target event) -> void $ H.subscribe $ (Global <<< Browser.globalEvent event) <$> HS.makeEmitter (B.subscribe (B.EventSource target) event))
         [Tuple "window" "error",Tuple "window" "unhandledrejection",Tuple "window" "resize",Tuple "viewport" "resize",Tuple "window" "online",Tuple "window" "storage",Tuple "window" "pagehide",Tuple "window" "pageshow",Tuple "window" "popstate",Tuple "window" "beforeinstallprompt",Tuple "document" "visibilitychange",Tuple "document" "click"]
-      void $ H.subscribe $ GlobalEvent "keydown" <$> HS.makeEmitter (B.subscribeEvent "document" "keydown")
+      void $ H.subscribe $ GlobalEvent "keydown" <$> HS.makeEmitter (B.subscribeEvent (B.EventSource "document") "keydown")
       void $ H.subscribe $ HS.makeEmitter \emit -> B.subscribeMedia "(prefers-color-scheme: dark)" $ emit RefreshTheme
       void $ H.subscribe $ (NativeReport <<< Browser.nativeReport) <$> HS.makeEmitter (B.callback "sapiensBrowserEvent")
       now <- liftEffect B.now
       savedTheme <- liftEffect $ B.storageRead "sapi-color-theme"
       browserConsent <- liftEffect $ B.storageRead Telemetry.browserConsentKey
-      H.modify_ _ {browserTelemetryEnabled=browserConsent == "true"}
+      H.modify_ _ {browserTelemetryEnabled=Telemetry.consentGiven browserConsent}
       H.modify_ \m -> m {now=now,theme=if A.elem savedTheme ["dark","light"] then savedTheme else m.theme}
       m <- H.get
       when (m.env.native && not (M.remote m)) do
         void $ H.subscribe $ HS.makeEmitter \emit ->
           B.callback "sapiensAppUpdate" (traverse_ (emit <<< AppUpdateStatus) <<< decodeUpdateNotice)
-        void $ H.fork $ forever do
-          liftEffect $ B.nativeMessage $ D.json {appUpdate:"check"}
-          H.liftAff $ delay $ Milliseconds 43200000.0
+        checkAppUpdate
       let ios = N.ios m.env
           mobile = ios || D.matches "Android" (m.env.userAgent)
           required = M.remote m && mobile && not (m.env.installed)
@@ -90,9 +96,8 @@ handle runtime input = session input
       unless required $ dispatch LoadRegistry
       E.sync runtime
       dispatch TelemetryTick
-      void $ H.fork $ forever $ H.liftAff (delay $ Milliseconds Telemetry.statusPollMillis) *> dispatch TelemetryTick
     Finalize -> liftEffect $ C.dispose runtime
-    Poll -> dispatch TelemetryTick *> E.runUpdate runtime dispatch U.Poll
+    Poll -> checkAppUpdate *> dispatch TelemetryTick *> E.runUpdate runtime dispatch U.Poll
     TelemetryConsent on -> do
       unless on $ H.modify_ _ {telemetryEnabled=false}
       E.attempt (C.json "/api/host/telemetry" "PUT" (D.json {enabled:on})) \result -> case result of
@@ -103,7 +108,7 @@ handle runtime input = session input
           dispatch TelemetryTick
     BrowserTelemetryConsent on -> do
       unless on $ H.modify_ _ {browserTelemetryEnabled=false}
-      saved <- liftEffect $ B.storageWrite Telemetry.browserConsentKey (show on)
+      saved <- liftEffect $ B.storageWrite (B.StorageKey Telemetry.browserConsentKey) (show on)
       if saved then H.modify_ _ {browserTelemetryEnabled=on,telemetryError=""}
       else H.modify_ _ {browserTelemetryEnabled=false,telemetryError="Could not save browser consent. The last saved setting applies after reload."}
       dispatch TelemetryTick

@@ -110,7 +110,7 @@ sendUpdateCommand commandLock input replies reader command = withMVar commandLoc
      response = race (waitCatch reader) awaitReply
  outcome <- case command of
   PrepareReady -> Just <$> response
-  _ -> timeout 15000000 response
+  _ -> timeout hostReplyMicros response
  case outcome of
   Just (Right reply) -> pure (parseHostReply reply)
   Just (Left _) -> fail "Application server exited during update coordination"
@@ -381,10 +381,14 @@ runCandidate root pending = mask $ \restore -> withCandidate (versionExecutable 
    sendCandidate candidate (renderCoordinatorMessage Commit)
    await 60 candidate CandidateActive
 
+hostReplyMicros :: Int
+hostReplyMicros = 15000000
+
 await :: Int -> Candidate -> Milestone -> IO ()
 await seconds candidate milestone =
- timeout (seconds * 1000000) loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
+ timeout limit loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
  where
+ limit = seconds * 1000000
  expected = renderMilestone milestone
  loop = do
   message <- candidateMessage candidate

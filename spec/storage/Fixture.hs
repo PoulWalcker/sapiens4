@@ -18,7 +18,6 @@ import UpdateState (UpdateRoots(..))
 import qualified Data.Text as T
 import qualified Data.ByteString.Lazy.Char8 as L
 
--- Observations only. Lean owns the behavioral assertions.
 main :: IO ()
 main = do
  [path] <- getArgs
@@ -53,7 +52,6 @@ relayChecks path = do
   live <- M.roomMessages store "live-room"
   trusted <- M.row store "rooms/trusted-room"
   indexes <- K.values store "expiry/"
-  -- Bounded cleanup must not let overdue rows through while a backlog remains.
   A.transaction store $ forM_ [10..309] $ \ident -> saveMessage ident "live-room" (time-1)
   batch <- M.transact store "GET" ["api","rooms","live-room","messages"] "phone-token" empty "admin" False
   A.transaction store (M.expire store time)
@@ -98,8 +96,9 @@ legacyBackupCheck root = do
  createDirectoryIfMissing True child
  createDirectory config
  L.writeFile (live </> "host-corpora.json") (encode (obj [("locals",arr [str (T.pack ident)])]))
- writeFile (child </> "customer-document.txt") "customer data"
+ let document = "customer data"
+ writeFile (child </> "customer-document.txt") document
  Backup.withRootLocks live $ void (Backup.snapshot destination (UpdateRoots live config))
  copied <- readFile (destination </> "0/corporas" </> ident </> "customer-document.txt")
- pure (copied=="customer data")
+ pure (copied==document)
 #endif

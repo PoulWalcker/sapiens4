@@ -9,7 +9,6 @@ import Data.String as S
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref as Ref
-import Effect.Unsafe (unsafePerformEffect)
 import Data.Foldable (traverse_)
 import Web.Event.Event as Event
 import Sapiens.BrowserDatabase as Database
@@ -22,6 +21,18 @@ import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
 import Web.Event.Event (Event)
 
+newtype Selector = Selector String
+newtype Attribute = Attribute String
+newtype StyleProperty = StyleProperty String
+newtype StyleId = StyleId String
+newtype StorageKey = StorageKey String
+newtype SocketUrl = SocketUrl String
+newtype BaseURL = BaseURL String
+newtype Locale = Locale String
+newtype CacheName = CacheName String
+newtype EventSource = EventSource String
+newtype Algorithm = Algorithm String
+
 foreign import data Socket :: Type
 foreign import data Camera :: Type
 foreign import data Response :: Type
@@ -29,10 +40,10 @@ foreign import environment :: Effect Json
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
 foreign import storageRead :: String -> Effect String
-foreign import storageWrite :: String -> String -> Effect Boolean
+foreign import storageWrite :: StorageKey -> String -> Effect Boolean
 foreign import storageRemove :: String -> Effect Unit
 foreign import storageKeys :: Effect (Array String)
-foreign import openSocket :: String -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
+foreign import openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
 foreign import socketSend :: Socket -> String -> Effect Unit
 foreign import socketClose :: Socket -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
@@ -42,9 +53,9 @@ foreign import selectRange :: String -> Int -> Int -> Effect Unit
 foreign import measure :: String -> Effect Json
 foreign import measureChildren :: String -> Effect (Array Json)
 foreign import scrollIntoView :: String -> Effect Unit
-foreign import cssProperty :: String -> String -> Effect String
-foreign import setStyle :: String -> String -> String -> Effect Unit
-foreign import setAttribute :: String -> String -> String -> Effect Unit
+foreign import cssProperty :: Selector -> String -> Effect String
+foreign import setStyle :: Selector -> StyleProperty -> String -> Effect Unit
+foreign import setAttribute :: Selector -> Attribute -> String -> Effect Unit
 foreign import title :: String -> Effect Unit
 foreign import nativeMessage :: Json -> Effect Unit
 foreign import historyPush :: Json -> Effect Unit
@@ -62,7 +73,7 @@ type FileSelection =
 
 foreign import cameraStop :: Camera -> Effect Unit
 foreign import qrImageImpl :: String -> Json -> Effect (Promise String)
-foreign import parseURL :: String -> String -> Json
+foreign import parseURL :: BaseURL -> String -> Json
 foreign import encodeURI :: String -> String
 foreign import decodeURI :: String -> String
 foreign import base64Encode :: String -> String
@@ -71,23 +82,23 @@ foreign import byteKey :: Json -> String
 foreign import startHostCrypto :: Effect (Promise Unit)
 foreign import byteLength :: String -> Int
 foreign import parseTime :: String -> Number
-foreign import formatDate :: String -> Json -> String -> String
+foreign import formatDate :: Locale -> Json -> String -> String
 foreign import registerWorker :: String -> Effect (Promise Unit)
 foreign import workerInstall :: String -> (Json -> Effect (Promise Unit)) -> Effect Unit
 foreign import workerFetch :: (Json -> Boolean) -> (Json -> Effect (Promise Response)) -> Effect Unit
-foreign import cacheAll :: String -> Array String -> Effect (Promise Unit)
+foreign import cacheAll :: CacheName -> Array String -> Effect (Promise Unit)
 foreign import cacheKeys :: Effect (Promise (Array String))
 foreign import cacheDelete :: String -> Effect (Promise Unit)
 foreign import fetchResponse :: String -> Effect (Promise Response)
 foreign import activateWorker :: Effect (Promise Unit)
 
-foreign import removeAttribute :: String -> String -> Effect Unit
+foreign import removeAttribute :: Selector -> Attribute -> Effect Unit
 foreign import timestamp :: Number -> String
 
-foreign import styleSheet :: String -> String -> Effect Unit
+foreign import styleSheet :: StyleId -> String -> Effect Unit
 foreign import callbackResult :: String -> (Json -> Effect Json) -> Effect Unit
 
-foreign import subscribeEvent :: String -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
+foreign import subscribeEvent :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
 
 foreign import subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
 
@@ -102,15 +113,15 @@ foreign import clearTimer :: Timer -> Effect Unit
 foreign import queryAll :: String -> Effect (Array Node)
 foreign import property :: Node -> String -> Effect Json
 foreign import setProperty :: Node -> String -> Json -> Effect Unit
-foreign import nodeAttribute :: Node -> String -> String -> Effect Unit
-foreign import listen :: String -> String -> (Event -> Effect Unit) -> Effect Unit
+foreign import nodeAttribute :: Node -> Attribute -> String -> Effect Unit
+foreign import listen :: Selector -> String -> (Event -> Effect Unit) -> Effect Unit
 foreign import detail :: Event -> Int
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
 foreign import rootAttribute :: String -> Effect String
 foreign import topFrame :: Effect Boolean
 foreign import sessionRead :: String -> Effect String
-foreign import sessionWrite :: String -> String -> Effect Unit
-foreign import observeStorage :: (String -> String -> Effect Unit) -> Effect Unit
+foreign import sessionWrite :: StorageKey -> String -> Effect Unit
+foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
 foreign import nativeAvailable :: Effect Boolean
 foreign import pickFile :: String -> Effect (Promise (Nullable File))
 foreign import fileInfo :: File -> {name :: String, mime :: String, size :: Number}
@@ -125,9 +136,17 @@ foreign import attachCamera :: String -> Camera -> Effect (Promise Unit)
 foreign import requestImpl :: String -> Json -> Effect (Promise Json)
 foreign import requestBytesImpl :: String -> Json -> Effect (Promise Json)
 
-request :: String -> String -> String -> Json -> Effect (Promise Json)
-request url method body headers = requestImpl url $ D.json
-  {method, headers, body: if method == "GET" || method == "HEAD" then D.null else D.text body, timeout: 20000, redirect: "error", cache: "no-store"}
+type HttpRequest = { method :: String, body :: String, headers :: Json }
+
+request :: String -> HttpRequest -> Effect (Promise Json)
+request url {method, body, headers} = requestImpl url $ D.json
+  {method, headers, body: if bodyless method then D.null else D.text body, timeout: 20000, redirect: "error", cache: "no-store"}
+
+bodyless :: String -> Boolean
+bodyless method = case method of
+  "GET" -> true
+  "HEAD" -> true
+  _ -> false
 
 requestBytes :: String -> Json -> Effect (Promise Json)
 requestBytes url headers = requestBytesImpl url $ D.json {headers, timeout: 20000, redirect: "error", cache: "no-store"}
@@ -178,19 +197,19 @@ cameraStart selector = fromAff do
 
 foreign import data Registration :: Type
 foreign import data Worker :: Type
-foreign import subscribeRaw :: String -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
+foreign import subscribeRaw :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
 foreign import promptInstall :: Event -> Effect (Promise Unit)
 foreign import registration :: Effect (Promise (Nullable Registration))
 foreign import registrationUpdate :: Registration -> Effect (Promise Unit)
 foreign import registrationWorkers :: Registration -> Array (Nullable Worker)
 foreign import workerState :: Worker -> Effect String
 foreign import workerStateChange :: Worker -> Effect Unit -> Effect (Effect Unit)
-foreign import cachedResponse :: String -> String -> Boolean -> Effect (Promise (Nullable Response))
+foreign import cachedResponse :: CacheName -> String -> Boolean -> Effect (Promise (Nullable Response))
 foreign import scrollTo :: String -> Number -> Effect Unit
 foreign import dialogOpen :: Node -> Effect Boolean
 foreign import openDialog :: Node -> Effect Unit
 foreign import closeDialog :: Node -> Effect Unit
-foreign import digestImpl :: String -> Array String -> Effect (Promise (Array Int))
+foreign import digestImpl :: Algorithm -> Array String -> Effect (Promise (Array Int))
 foreign import markupNodes :: String -> Array Node
 foreign import nodeType :: Node -> Int
 foreign import nodeText :: Node -> String
@@ -199,24 +218,36 @@ foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
 
-database :: String -> Int -> Array String -> String -> String -> String -> Json -> Effect (Promise Json)
+database :: Database.Location -> String -> Database.Operation -> Effect (Promise Json)
 database = Database.database
 
-installEvent :: Ref.Ref (Maybe Event)
-installEvent = unsafePerformEffect $ Ref.new Nothing
+foreign import keepInstallEvent :: Event -> Effect Unit
+foreign import takeInstallEvent :: Effect (Nullable Event)
 
-subscribe :: String -> String -> (Json -> Effect Unit) -> Effect (Effect Unit)
+installEventName :: String -> Boolean
+installEventName name = case name of
+  "beforeinstallprompt" -> true
+  _ -> false
+
+subscribe :: EventSource -> String -> (Json -> Effect Unit) -> Effect (Effect Unit)
 subscribe target name emit = subscribeRaw target name \event -> do
-  when (name == "beforeinstallprompt") do
+  when (installEventName name) do
     Event.preventDefault event
-    Ref.write (Just event) installEvent
+    keepInstallEvent event
   eventData event >>= emit
 
 installPrompt :: Effect (Promise Unit)
 installPrompt = fromAff do
-  event <- liftEffect $ Ref.read installEvent
-  liftEffect $ Ref.write Nothing installEvent
+  event <- liftEffect $ toMaybe <$> takeInstallEvent
   traverse_ (toAffE <<< promptInstall) event
+
+data WorkerPhase = WorkerActivated | WorkerRedundant | WorkerPending
+
+workerPhase :: String -> WorkerPhase
+workerPhase state = case state of
+  "activated" -> WorkerActivated
+  "redundant" -> WorkerRedundant
+  _ -> WorkerPending
 
 updateWorker :: Effect (Promise Unit)
 updateWorker = fromAff do
@@ -225,17 +256,21 @@ updateWorker = fromAff do
     toAffE $ registrationUpdate r
     traverse_ (\worker -> makeAff \done -> do
       cleanup <- Ref.new (pure unit)
-      let check = do
+      let finish outcome = do
+            join $ Ref.read cleanup
+            done outcome
+          check = do
             state <- workerState worker
-            when (state == "activated" || state == "redundant") do
-              join $ Ref.read cleanup
-              done $ if state == "activated" then Right unit else Left $ error "Update unavailable"
+            case workerPhase state of
+              WorkerActivated -> finish $ Right unit
+              WorkerRedundant -> finish $ Left $ error "Update unavailable"
+              WorkerPending -> pure unit
       remove <- workerStateChange worker check
       Ref.write remove cleanup
       check
       pure $ effectCanceler remove) $ A.head $ A.mapMaybe toMaybe $ registrationWorkers r) current
 
-cacheResponse :: String -> String -> Effect (Promise Response)
+cacheResponse :: CacheName -> String -> Effect (Promise Response)
 cacheResponse key url = fromAff do
   cached <- toMaybe <$> toAffE (cachedResponse key url true)
   maybe (toAffE $ fetchResponse url) pure cached
@@ -250,8 +285,10 @@ showDialog selector open = queryAll selector >>= traverse_ (\node -> do
   opened <- dialogOpen node
   when (open /= opened) $ if open then openDialog node else closeDialog node)
 
-digest :: String -> Array String -> Effect (Promise (Array Int))
-digest prefix keys = digestImpl "SHA-256" $ [base64Encode prefix] <> keys
+newtype DigestPrefix = DigestPrefix String
+
+digest :: DigestPrefix -> Array String -> Effect (Promise (Array Int))
+digest (DigestPrefix prefix) keys = digestImpl (Algorithm "SHA-256") $ [base64Encode prefix] <> keys
 
 parseMarkup :: String -> Json
 parseMarkup = D.array <<< map read <<< markupNodes

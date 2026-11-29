@@ -50,11 +50,22 @@ listenLoopback port = Socket.withSocketsDo $ do
   Socket.listen sock 128
   Socket.SockAddrInet assigned _ <- Socket.getSocketName sock
   pure (sock,fromIntegral assigned)
+data RequestedStorage = NewStorage | ExistingStorage | OtherStorage deriving Eq
+
+requestedStorage :: String -> RequestedStorage
+requestedStorage mode = case mode of
+ "new" -> NewStorage
+ "existing" -> ExistingStorage
+ _ -> OtherStorage
+
 startHost :: Maybe Bool -> FilePath -> Int -> Bool -> IO Host
 startHost consent root port preparing = mask $ \restore -> do
  mode <- lookupEnv "SAPIENS_STORAGE_MODE"
  exists <- doesFileExist (root </> "corpora-identity.json")
- let choice = if mode==Just "existing" || mode==Nothing && exists then AttachExisting else StartNew
+ let choice = case requestedStorage <$> mode of
+      Just ExistingStorage -> AttachExisting
+      Nothing | exists -> AttachExisting
+      _ -> StartNew
  gate <- newAdmission preparing
  reporter <- newIORef Nothing
  args <- getArgs
@@ -95,7 +106,7 @@ startHost consent root port preparing = mask $ \restore -> do
 openLocal :: Clock.Clock -> Admission -> IORef (Maybe Telemetry.Telemetry) -> BrowserCrypto -> Bool -> StorageChoice -> FilePath -> Int -> Bool -> IO (Int,LocalHost)
 openLocal clock gate reporterRef browser startWorkers choice root requested managed = do
  mode <- lookupEnv "SAPIENS_STORAGE_MODE"
- let report phase = when (not managed && mode `elem` [Just "new",Just "existing"]) (putStrLn phase)
+ let report phase = when (not managed && maybe False ((/=OtherStorage) . requestedStorage) mode) (putStrLn phase)
  report openingStorage
  bracketOnError (Service.openService clock gate reporterRef choice root) Service.closeService $ \service -> do
   opened@(_,host) <- start service
@@ -162,7 +173,7 @@ application service bridge registry onboarding port req respond
  | ["api","host","crypto"] <- pathInfo req = do
     result <- try $ do
      validated (localRequest port False (requestHeaders req))
-     require (requestMethod req == "GET" && B.null (rawQueryString req)) 403 "Local crypto endpoint required"
+     require (requestMethod req == methodGet && B.null (rawQueryString req)) 403 "Local crypto endpoint required"
      when (isWebSocketsReq req) $
       require (lookup hOrigin (requestHeaders req) /= Nothing) 403 "Same-origin crypto window required"
     case result of
@@ -212,7 +223,7 @@ updatesSocket s pending = do
   race_ (send (-1)) (void (WS.receiveDataMessage conn))
 
 httpApplication :: Service -> Bridge -> Maybe Registry -> Maybe O.Onboarding -> Int -> Application
-httpApplication service bridge registry onboarding port req respond = respond =<< respondError (admitted service (requestMethod req /= "GET") $ do
+httpApplication service bridge registry onboarding port req respond = respond =<< respondError (admitted service (requestMethod req /= methodGet) $ do
  let method = TE.decodeUtf8 (requestMethod req)
      path = TE.decodeUtf8 (rawPathInfo req)
      target = requestTarget req
@@ -270,5 +281,5 @@ httpApplication service bridge registry onboarding port req respond = respond =<
       _ -> failure 404 "Not found"
     pure (jsonResponse (if "/pair" `T.isSuffixOf` path then 201 else 200) value)
    else do
-    (code,raw,mime) <- Service.dispatch Telemetry.Direct service method target body
+    (code,raw,mime) <- Service.dispatch Telemetry.Direct service (Service.Route method target) body
     pure (response code raw mime))

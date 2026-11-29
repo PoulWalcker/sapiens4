@@ -5,7 +5,7 @@ import qualified Telemetry
 import qualified Service as Service
 import Crypto
 import BrowserCrypto
-import LegacyReceipt (matchesLegacyReceipt)
+import LegacyReceipt (Receipt(..), matchesLegacyReceipt)
 import Setup
 import Transport
 import Control.Concurrent
@@ -175,7 +175,7 @@ remoteRequest message = do
 executeRemote :: Bridge -> Value -> IO Value
 executeRemote b message = do
  RemoteRequest method target input <- validated (remoteRequest message)
- (status,body,mime) <- Service.dispatch Telemetry.Remote (bridgeService b) method target input
+ (status,body,mime) <- Service.dispatch Telemetry.Remote (bridgeService b) (Service.Route method target) input
   `catch` \(APIError status messageText) -> pure (status,encode (obj [("error",str messageText)]),"application/json")
  let isJSON = "application/json" `T.isPrefixOf` mime
  pure (obj [("status",num status),("body",if isJSON then fromMaybeValue (decode body) else str (b64 (BL.toStrict body))),("mime",str mime),("binary",Bool (not isJSON))])
@@ -184,6 +184,13 @@ executeReply :: Bridge -> Value -> Value -> IO Value
 executeReply b config message = do
  value <- executeRemote b message `catches` [Handler (\(APIError _ err) -> pure (obj [("error",str err)])), Handler (\(errorValue::SomeException) -> rethrowAsync errorValue >> pure (obj [("error",str "Local operation failed; check desktop before sending again")]))]
  replyFrame b config (at message "id") value `catch` \(_::APIError) -> replyFrame b config (at message "id") (obj [("error",str "Response too large; inspect on desktop")])
+data FrameOp = ResumeOp | OtherOp deriving Eq
+
+frameOp :: Value -> FrameOp
+frameOp message = case at message "op" of
+ "resume" -> ResumeOp
+ _ -> OtherOp
+
 processFrame :: Bridge -> Value -> Value -> IO (Value,Maybe Value)
 processFrame b config frame = admitted (bridgeService b) True $ do
  let peer = fallback (get config "peer") (get frame "sender")
@@ -199,7 +206,7 @@ processFrame b config frame = admitted (bridgeService b) True $ do
   identity <- Service.corporaIdentity (bridgeService b)
   if fallback (get message "corpora_id") (get identity "id") /= get identity "id" then (config,) . Just <$> replyFrame b config (at message "id") (obj [("error",str "This device is connected to a different CORPORA. Pair again.")]) else do
    current <- recordConnection b config message
-   reply <- if at message "op"=="resume" then replyFrame b current (at message "id") (obj [("paired",Bool True),("corpora",identity)])
+   reply <- if frameOp message==ResumeOp then replyFrame b current (at message "id") (obj [("paired",Bool True),("corpora",identity)])
     else if at message "op"=="api" && at message "method"=="GET" then executeReply b current message
     else do
      let service=bridgeService b
@@ -215,7 +222,7 @@ processFrame b config frame = admitted (bridgeService b) True $ do
       Just saved -> do
        let stored = at saved "hash"
            matches = stored==digest || boolean (get saved "legacy") &&
-            matchesLegacyReceipt hash stored digest plaintext
+            matchesLegacyReceipt hash (Receipt stored digest) plaintext
        require matches 400 "Request ID was reused"
        if get saved "reply"==Null then replyFrame b current ident (obj [("error",str "Outcome uncertain after interruption. Check desktop history before sending again.")])
         else pure (get saved "reply")

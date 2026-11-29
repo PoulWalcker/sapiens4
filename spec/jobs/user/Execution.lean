@@ -12,7 +12,7 @@ private def prepareReview (directory : FilePath) (overrides := Json.mkObj []) : 
       status: "Completed", satisfiedCriteria: ["Record findings"], artifacts: []}}}
   let rules ← IO.ofExcept overrides.getObj?
   IO.FS.writeFile (directory / "provider-decisions.json") ((rules.toList.foldl
-    (fun result entry => result.setObjVal! entry.1 entry.2) script).compress)
+    (fun result entry => result.mergeObj (Json.mkObj [entry])) script).compress)
 
 private def taskFor (host : Host) (owner : String) (turnId : Json) : IO Json :=
   untilSome "review completion" do

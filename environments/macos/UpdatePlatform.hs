@@ -121,7 +121,13 @@ launchVersion root version args = do
  active <- if null args then activateVersion executable else pure False
  inherited <- getEnvironment
  unless active $ void $ createProcess (proc executable args)
-  {env=Just (filter ((/= "SAPIENS_UPDATE_ATTEMPT") . fst) inherited),close_fds=True,new_session=True}
+  {env=Just (filter ((/= updateAttemptVariable) . fst) inherited),close_fds=True,new_session=True}
+
+updateAttemptVariable :: String
+updateAttemptVariable = "SAPIENS_UPDATE_ATTEMPT"
+
+candidateExitMicros :: Int
+candidateExitMicros = 10000000
 
 data Candidate = Candidate ProcessHandle ProcessID Handle Handle
 withCandidate :: FilePath -> [String] -> [(String,String)] -> (Candidate -> IO a) -> IO a
@@ -161,10 +167,10 @@ candidateOwnership (Candidate child pid _ _) commit = unless commit $ do
            when alive (threadDelay 100000 >> wait)
       wait
  absent (signalProcessGroup sigTERM pid)
- done <- timeout 10000000 join
+ done <- timeout candidateExitMicros join
  when (done == Nothing) $ do
   absent (signalProcessGroup sigKILL pid)
-  joined <- timeout 10000000 join
+  joined <- timeout candidateExitMicros join
   when (joined == Nothing) (fail "Candidate process group did not exit")
 
 watchCoordinator :: IO ()

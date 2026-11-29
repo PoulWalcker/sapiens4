@@ -2,6 +2,7 @@ module Sapiens.Remote where
 
 import Prelude
 import Sapiens.Environment (Environment, clientDetails)
+import Sapiens.BrowserDatabase as Database
 import Sapiens.Platform as Platform
 import Control.Promise (toAffE)
 import Data.Argonaut.Core (Json, toArray)
@@ -10,7 +11,7 @@ import Data.Array as A
 import Data.Either (Either(..), either)
 import Data.Foldable (foldl, traverse_)
 import Data.Int as I
-import Data.Maybe (Maybe(..), fromMaybe, isNothing)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
 import Data.Number as N
 import Data.String as S
 import Data.String.CodeUnits as CU
@@ -45,22 +46,22 @@ type Transport =
 sessionKey :: Json -> String
 sessionKey value = D.s "relay" value <> "|" <> D.str (D.at ["corpora", "id"] value)
 
-store :: String -> String -> String -> Json -> Aff Json
-store operation table key value = toAffE $ B.database "sapiens-remote" 2 ["device", "connections"] operation table key value
+store :: String -> Database.Operation -> Aff Json
+store table operation = toAffE $ B.database {name: "sapiens-remote", version: 2, stores: ["device", "connections"]} table operation
 
 sessions :: Aff (Array Json)
 sessions = do
-  old <- store "get" "device" "trusted" D.null
+  old <- store "device" (Database.Get "trusted")
   when (D.valid $ D.at ["corpora", "id"] old) do
-    void $ store "put" "connections" (sessionKey old) old
-    void $ store "delete" "device" "trusted" D.null
-  D.arr <$> store "getAll" "connections" "" D.null
+    void $ store "connections" (Database.Put (sessionKey old) old)
+    void $ store "device" (Database.Delete "trusted")
+  D.arr <$> store "connections" Database.GetAll
 
 save :: Json -> Aff Unit
-save value = void $ store "put" "connections" (sessionKey value) (D.remove "secret" value)
+save value = void $ store "connections" (Database.Put (sessionKey value) (D.remove "secret" value))
 
 clear :: String -> Aff Unit
-clear key = void $ store "delete" "connections" key D.null
+clear key = void $ store "connections" (Database.Delete key)
 
 url64 :: String -> String
 url64 = D.replace "=+$" "" <<< D.replace "/" "_" <<< D.replace "\\+" "-"
@@ -104,7 +105,7 @@ confirmation session = do
   let desktop = D.s "desktop" session
       phone = D.str $ D.at ["keys", "publicKey"] session
   when (B.byteLength desktop /= 32 || B.byteLength phone /= 32) $ throwError $ error "Invalid device key."
-  bytes <- toAffE $ B.digest ("sapiens-confirm-v1\x0000" <> D.s "room" session <> "\x0000") [desktop,phone]
+  bytes <- toAffE $ B.digest (B.DigestPrefix ("sapiens-confirm-v1\x0000" <> D.s "room" session <> "\x0000")) [desktop,phone]
   let alphabet = CU.toCharArray "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz"
       base = I.toNumber $ A.length alphabet
       total = foldl (\n x -> n * 256.0 + I.toNumber x) 0.0 (A.take 6 bytes)
@@ -116,7 +117,7 @@ confirmation session = do
 deviceInfo :: Environment -> Json
 deviceInfo env =
   let info = clientDetails env
-      platform = if info.os == "unknown" then "Unknown platform" else info.os
+      platform = fromMaybe "Unknown platform" info.os
   in D.json {name:info.name,platform:platform <> (if info.version == "" then "" else " " <> info.version),client:if env.native then "Sapiens4 desktop" else if env.installed then "Sapiens4 Home Screen app" else "Sapiens4 browser"}
 
 create :: Json -> Aff Transport
@@ -154,7 +155,7 @@ invitation data_ = do
   time <- (_ / 1000.0) <$> liftEffect B.now
   either (throwError <<< error <<< invitationError) pure $ validateInvitation env time data_
   when (data_.public_id /= "") do
-    result <- toAffE $ B.request ("/api/corpora/" <> B.encodeURI (data_.public_id)) "GET" "" D.empty
+    result <- toAffE $ B.request ("/api/corpora/" <> B.encodeURI (data_.public_id)) {method: "GET", body: "", headers: D.empty}
     let found = D.parse $ D.s "text" result
     unless (D.n "status" result == 200.0 && D.s "desktop" found == data_.desktop && D.n "expires" found > time) $ throwError $ error "Invitation replaced. Use the latest QR from your host."
   keys <- liftEffect B.keyPair
@@ -183,7 +184,8 @@ consume client item = do
   session <- Ref.read client.session
   time <- (_ / 1000.0) <$> B.now
   let frame = D.get "frame" item
-      message = D.parse $ B.unbox (D.s "ciphertext" frame) (D.s "nonce" frame) (D.s "desktop" session) (D.str $ D.at ["keys","secretKey"] session)
+      sealing = {nonce: D.s "nonce" frame, peer: D.s "desktop" session, secret: D.str $ D.at ["keys","secretKey"] session}
+      message = maybe D.null D.parse $ B.unbox (D.s "ciphertext" frame) sealing
   when (D.s "sender" frame == D.s "desktop" session && D.s "v" message == protocol && D.s "room" message == D.s "room" session && D.s "direction" message == "desktop-to-phone" && D.s "kind" message == "response" && D.n "expires" message > time && D.n "expires" message <= time + 86400.0) do
     pending <- Ref.read client.pending
     case O.lookup (D.s "id" message) pending of
@@ -222,7 +224,7 @@ connect client = do
     let current action = do
           generation <- Ref.read client.generation
           when (generation == version) action
-    socket <- liftEffect $ B.openSocket (D.replace "^http" "ws" (D.s "relay" session) <> "/api/socket")
+    socket <- liftEffect $ B.openSocket (B.SocketUrl (D.replace "^http" "ws" (D.s "relay" session) <> "/api/socket"))
       (current $ send client $ D.json {type: "auth", room: D.get "room" session, token: D.get "token" session})
       (\raw -> current do
         result <- Exception.try do
@@ -276,7 +278,7 @@ request client timeout payload = do
   connection <- liftEffect $ Ref.read client.connection
   let plain = D.encode $ D.merge (D.json {v: protocol, room: D.get "room" session, direction: "phone-to-desktop", corpora_id: D.at ["corpora","id"] session, connection_id: connection, device_info: deviceInfo env, id, expires: (time + I.toNumber timeout) / 1000.0}) payload
   when (B.byteLength (B.base64Encode plain) > 16000000) $ throwError $ error "Request is too large."
-  let frame = D.json {sender: D.at ["keys","publicKey"] session, nonce, ciphertext: B.box plain nonce (D.s "desktop" session) (D.str $ D.at ["keys","secretKey"] session)}
+  let frame = D.json {sender: D.at ["keys","publicKey"] session, nonce, ciphertext: B.box plain {nonce, peer: D.s "desktop" session, secret: D.str $ D.at ["keys","secretKey"] session}}
   makeAff \done -> do
     Ref.modify_ (O.insert id done) client.pending
     serialId <- serial client

@@ -12,25 +12,40 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding
 
 rows :: A.Store -> Text -> IO [Value]
-rows store key = map snd <$> A.recordsAt (if key=="messages" then 2 else 1) store (key<>"/")
+rows store key = map snd <$> A.recordsAt depth store (key<>"/")
+ where
+ depth = case key of
+  "messages" -> 2
+  _ -> 1
 row :: A.Store -> Text -> IO Value
 row store key = maybe Null id <$> A.getValue store key
-putRow :: A.Store -> Text -> Text -> Value -> IO ()
-putRow store kind identity value = do
+data RowKey = RowKey Text Text
+
+putRow :: A.Store -> RowKey -> Value -> IO ()
+putRow store (RowKey kind identity) value = do
  let key = kind<>"/"<>identity
  previous <- row store key
  forM_ (expiryKey key previous) (A.deleteValue store)
  A.putValue store key value
  forM_ (expiryKey key value) (\index -> A.putValue store index (str key))
-removeRow :: A.Store -> Text -> Text -> IO ()
-removeRow store kind identity = do
+removeRow :: A.Store -> RowKey -> IO ()
+removeRow store (RowKey kind identity) = do
  let key = kind<>"/"<>identity
  previous <- row store key
  forM_ (expiryKey key previous) (A.deleteValue store)
  A.deleteValue store key
 expiry :: Value -> Double
 expiry (Number n) = realToFrac n
-expiry _ = 0
+expiry Null = 0
+expiry (String _) = 0
+expiry (Bool _) = 0
+expiry (Array _) = 0
+expiry (Object _) = 0
+posting :: Text -> Bool
+posting method = case method of
+ "POST" -> True
+ _ -> False
+
 orderedNumber :: Integer -> Text
 orderedNumber = T.justifyRight 20 '0' . T.pack . show
 expiryKey :: Text -> Value -> Maybe Text
@@ -44,24 +59,26 @@ messageIdentity :: Text -> Value -> Text
 messageIdentity room value = room<>"/"<>orderedNumber (fromIntegral (int value))
 removeRoom :: A.Store -> Text -> IO ()
 removeRoom store room = do
- roomMessages store room >>= mapM_ (removeRow store "messages" . messageIdentity room . (`get` "id"))
- removeRow store "rooms" room
+ roomMessages store room >>= mapM_ (\item -> removeRow store (RowKey "messages" (messageIdentity room (get item "id"))))
+ removeRow store (RowKey "rooms" room)
 expire :: A.Store -> Double -> IO ()
 expire store time = do
- due <- A.rangeValues store "expiry/" ("expiry/"<>orderedNumber (floor (time*1000)+1)) 256
+ due <- A.rangeValues store (A.KeyRange "expiry/" ("expiry/"<>orderedNumber (floor (time*1000)+1))) 256
  forM_ due $ \(index,value) -> do
   let key = text value
   saved <- row store key
   if expiryKey key saved /= Just index then A.deleteValue store index
   else when (expiry (get saved "expires")<=time) $ do
    if "rooms/" `T.isPrefixOf` key then removeRoom store (T.drop 6 key)
-   else removeRow store "messages" (T.drop 9 key)
+   else removeRow store (RowKey "messages" (T.drop 9 key))
    A.deleteValue store index
-transact :: A.Store -> Text -> [Text] -> Text -> Value -> Text -> Bool -> IO Value
-transact store method parts bearer body admin beta = A.transaction store $ do
+data Access = Access Text Text
+
+transact :: A.Store -> Text -> [Text] -> Access -> Value -> Bool -> IO Value
+transact store method parts (Access bearer admin) body beta = A.transaction store $ do
  time <- seconds
  expire store time
- if parts==["api","rooms"] && method=="POST" then do
+ if parts==["api","rooms"] && posting method then do
   authorized <- constantEqual bearer admin
   require (beta || authorized) 401 "Unauthorized"
   count <- length . filter (\v -> get v "expires"==Null || expiry (get v "expires")>time) <$> rows store "rooms"
@@ -83,12 +100,14 @@ transact store method parts bearer body admin beta = A.transaction store $ do
   room <- token
   desktop <- token
   phone <- token
-  putRow store "rooms" room (obj [("id",str room),("desktop",str (hashText desktop)),("phone",str (hashText phone)),("expires",toJSON (time+604800))])
-  when (address/=Null) $ putRow store "corpora" (text address) (obj [("identity",get body "corpora_id"),("room",str room),("public_key",get body "public_key"),("expires",toJSON (time+fromIntegral pairingTTL))])
+  putRow store (RowKey "rooms" room) (obj [("id",str room),("desktop",str (hashText desktop)),("phone",str (hashText phone)),("expires",toJSON (time+604800))])
+  when (address/=Null) $ putRow store (RowKey "corpora" (text address)) (obj [("identity",get body "corpora_id"),("room",str room),("public_key",get body "public_key"),("expires",toJSON (time+fromIntegral pairingTTL))])
   pure (obj [("room",str room),("desktop",str desktop),("phone",str phone)])
  else do
   require (length parts>=3 && take 2 parts==["api","rooms"]) 404 "Not found"
-  let room=parts!!2
+  room <- case parts of
+   _:_:name:_ -> pure name
+   _ -> failure 404 "Not found"
   saved <- row store ("rooms/"<>room)
   require (saved/=Null && (get saved "expires"==Null || expiry (get saved "expires")>time)) 401 "Unknown or expired mailbox"
   desktop <- constantEqual (hashText bearer) (at saved "desktop")
@@ -100,7 +119,7 @@ transact store method parts bearer body admin beta = A.transaction store $ do
   messages <- filter ((>time) . expiry . (`get` "expires")) <$> roomMessages store room
   case (drop 3 parts,method) of
    (["trust"],"POST") | desktop -> do
-    putRow store "rooms" room (put "expires" Null saved)
+    putRow store (RowKey "rooms" room) (put "expires" Null saved)
     updateAddress
     pure (obj [("trusted",Bool True)])
    ([],"DELETE") | desktop -> do
@@ -117,13 +136,13 @@ transact store method parts bearer body admin beta = A.transaction store $ do
     require (length messages<100 && sum (map (T.length . jsonText . (`get` "frame")) messages)+T.length (jsonText body)<=48000000) 429 "Mailbox full"
     identity <- (+1) . int <$> row store "sequence"
     A.putValue store "sequence" (num identity)
-    putRow store "messages" (messageIdentity room (num identity)) (obj [("id",num identity),("room",str room),("recipient",str recipient),("frame",body),("expires",toJSON (time+86400))])
+    putRow store (RowKey "messages" (messageIdentity room (num identity))) (obj [("id",num identity),("room",str room),("recipient",str recipient),("frame",body),("expires",toJSON (time+86400))])
     pure (obj [("id",num identity)])
    (["messages",identity],"DELETE") -> do
     require (not (T.null identity) && T.length identity<=20 && T.all (\c -> c>='0' && c<='9') identity) 400 "Invalid message ID"
     let key = room<>"/"<>T.justifyRight 20 '0' identity
     message <- row store ("messages/"<>key)
-    when (at message "room"==room && at message "recipient"==role) (removeRow store "messages" key)
+    when (at message "room"==room && at message "recipient"==role) (removeRow store (RowKey "messages" key))
     pure (obj [("deleted",Bool True)])
    _ -> failure 404 "Not found"
 mailboxBatch :: [Value] -> [Value]

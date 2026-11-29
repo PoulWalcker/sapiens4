@@ -131,7 +131,6 @@ createAgent s d = do
      selectedColor = fromMaybe randomColor color
  time <- now
  let row = toJSON (AgentProfile (AgentId a) name role selectedColor selected time)
- -- Reserve the fresh ID and persist its history before publishing it to readers.
  createDirectoryIfMissing True (serviceRoot s </> "agentpy/agents")
  createDirectory (agentRoot s a)
  saveValue s ("states/"<>a) (obj [("schema_version",num 3),("agid",str a),("revision",num 1),("turns",arr []),("chat",arr []),("events",arr []),("event_sequence",num 0),("last_output",Null),("initial_manager",parent)])

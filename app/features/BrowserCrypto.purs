@@ -7,8 +7,8 @@ import Data.Argonaut.Parser (jsonParser)
 import Data.Array as A
 import Data.Either (Either(..), either)
 import Data.Int as I
-import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
-import Data.Nullable (Nullable, toMaybe)
+import Data.Maybe (Maybe(..), isJust, maybe)
+import Data.Nullable (Nullable, toMaybe, toNullable)
 import Data.String.CodeUnits as S
 import Effect (Effect)
 import Effect.Aff (attempt, makeAff, nonCanceler)
@@ -35,10 +35,21 @@ foreign import failValue :: forall a. String -> a
 foreign import attemptValue :: forall a. (Unit -> a) -> Nullable a
 foreign import publish ::
   { keyPair :: Effect Json, publicKey :: String -> String, randomBytes :: Number -> Effect String
-  , box :: String -> String -> String -> String -> String
-  , unbox :: String -> String -> String -> String -> String
-  , perform :: String -> Json -> Effect Json, startHost :: Effect (Promise Unit)
+  , box :: String -> Sealing -> String, startHost :: Effect (Promise Unit)
+  , unbox :: String -> Sealing -> Nullable String
+  , perform :: String -> Json -> Effect Json
   } -> Effect Unit
+
+type Sealing = { nonce :: String, peer :: String, secret :: String }
+
+data HostOrigin = LoopbackHttp | OtherOrigin
+
+derive instance eqHostOrigin :: Eq HostOrigin
+
+hostOrigin :: Json -> HostOrigin
+hostOrigin location = case D.s "protocol" location of
+  "http:" | A.elem (D.s "host" location) ["127.0.0.1", "localhost"] -> LoopbackHttp
+  _ -> OtherOrigin
 
 decode :: Maybe Int -> String -> Either String Bytes
 decode size value = do
@@ -62,34 +73,34 @@ randomBytes size = do
   when (size < 0 || size > 65536) $ E.throw "Invalid random length"
   encodeBytes <$> nativeRandom size
 
-keys :: String -> String -> Either String { peer :: Bytes, secret :: Bytes }
-keys peer secret = do
-  pk <- decode (Just 32) peer
-  sk <- decode (Just 32) secret
+keys :: Sealing -> Either String { peer :: Bytes, secret :: Bytes }
+keys sealing = do
+  pk <- decode (Just 32) sealing.peer
+  sk <- decode (Just 32) sealing.secret
   when (lowOrder pk sk) $ Left "Invalid peer key"
   pure {peer: pk, secret: sk}
 
-encrypt :: Bytes -> String -> String -> String -> Either String String
-encrypt message nonce peer secret = do
+encrypt :: Bytes -> Sealing -> Either String String
+encrypt message sealing = do
   when (bytesLength message > 16000000) $ Left "Remote message is too large"
-  n <- decode (Just 24) nonce
-  k <- keys peer secret
+  n <- decode (Just 24) sealing.nonce
+  k <- keys sealing
   pure $ encodeBytes $ sealBytes message n k.peer k.secret
 
-decrypt :: String -> String -> String -> String -> Either String Bytes
-decrypt ciphertext nonce peer secret = do
+decrypt :: String -> Sealing -> Either String Bytes
+decrypt ciphertext sealing = do
   cipher <- decode Nothing ciphertext
   when (bytesLength cipher < 16 || bytesLength cipher > 16000016) $ Left "Invalid encrypted message"
-  n <- decode (Just 24) nonce
-  k <- keys peer secret
+  n <- decode (Just 24) sealing.nonce
+  k <- keys sealing
   maybe (Left "Invalid encrypted message") Right $ toMaybe $ openBytes cipher n k.peer k.secret
 
-box :: String -> String -> String -> String -> String
-box text nonce peer secret = either failValue identity $ encrypt (textBytes text) nonce peer secret
+box :: String -> Sealing -> String
+box text sealing = either failValue identity $ encrypt (textBytes text) sealing
 
-unbox :: String -> String -> String -> String -> String
-unbox ciphertext nonce peer secret = fromMaybe "" $ toMaybe $ attemptValue \_ ->
-  either (const "") (fromMaybe "" <<< toMaybe <<< bytesText) $ decrypt ciphertext nonce peer secret
+unbox :: String -> Sealing -> Maybe String
+unbox ciphertext sealing = join $ toMaybe $ attemptValue \_ ->
+  either (const Nothing) (toMaybe <<< bytesText) $ decrypt ciphertext sealing
 
 perform :: String -> Json -> Effect Json
 perform operation input = case operation of
@@ -100,12 +111,13 @@ perform operation input = case operation of
   "seal" -> do
     nonce <- randomBytes 24
     plaintext <- either E.throw pure $ maybe (Left "Invalid encoded value") (decode Nothing) $ toString $ D.get "plaintext" input
-    ciphertext <- either E.throw pure $ encrypt plaintext nonce (D.s "peer" input) (D.s "secret" input)
+    ciphertext <- either E.throw pure $ encrypt plaintext {nonce, peer: D.s "peer" input, secret: D.s "secret" input}
     pure $ D.json {sender: publicKey $ D.s "secret" input, nonce, ciphertext}
   "open" -> do
     let frame = D.get "frame" input
     when (D.s "sender" frame /= D.s "peer" input) $ E.throw "Unexpected sender"
-    D.text <<< encodeBytes <$> either E.throw pure (decrypt (D.s "ciphertext" frame) (D.s "nonce" frame) (D.s "peer" input) (D.s "secret" input))
+    let sealing = {nonce: D.s "nonce" frame, peer: D.s "peer" input, secret: D.s "secret" input}
+    D.text <<< encodeBytes <$> either E.throw pure (decrypt (D.s "ciphertext" frame) sealing)
   _ -> E.throw "Unsupported crypto operation"
 
 createHost :: Effect (Effect (Promise Unit))
@@ -120,7 +132,7 @@ createHost = do
         environment <- N.environment
         let url = D.replace "^http" "ws" (D.s "origin" environment) <> "/api/host/crypto"
         socketRef <- Ref.new Nothing
-        socket <- N.openSocket url (done $ Right unit)
+        socket <- N.openSocket (N.SocketUrl url) (done $ Right unit)
           (\raw -> do
             sock <- Ref.read socketRef
             case sock of
@@ -152,19 +164,19 @@ createHost = do
   pure $ fromAff do
     current <- liftEffect $ Ref.read state
     environment <- liftEffect N.environment
-    let location = N.parseURL "" $ D.s "origin" environment
-    when (not current.started && D.s "protocol" location == "http:" && A.elem (D.s "host" location) ["127.0.0.1", "localhost"]) do
-      probe <- attempt $ toAffE $ N.request "/api/host/crypto" "GET" "" D.empty
+    let location = N.parseURL (N.BaseURL "") $ D.s "origin" environment
+    when (not current.started && hostOrigin location == LoopbackHttp) do
+      probe <- attempt $ toAffE $ N.request "/api/host/crypto" {method: "GET", body: "", headers: D.empty}
       case probe of
         Right response | D.n "status" response >= 200.0 && D.n "status" response < 300.0 && D.b "browser_crypto" (D.parse $ D.s "text" response) -> do
           liftEffect do
             Ref.modify_ (_ {started = true}) state
-            void $ N.subscribe "window" "pagehide" \_ -> do
+            void $ N.subscribe (N.EventSource "window") "pagehide" \_ -> do
               Ref.modify_ (_ {paused = true}) state
               s <- Ref.read state
               maybe (pure unit) N.clearTimer s.reconnect
               maybe (pure unit) N.socketClose s.socket
-            void $ N.subscribe "window" "pageshow" \_ -> do
+            void $ N.subscribe (N.EventSource "window") "pageshow" \_ -> do
               Ref.modify_ (_ {paused = false}) state
               void $ fromAff connect
           connect
@@ -176,4 +188,4 @@ main = do
   publish {keyPair, publicKey, randomBytes: \value -> case I.fromNumber value of
     Nothing -> E.throw "Invalid random length"
     Just size -> randomBytes size
-    , box, unbox, perform, startHost}
+    , box, unbox: \ciphertext sealing -> toNullable (unbox ciphertext sealing), perform, startHost}

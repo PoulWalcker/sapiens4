@@ -87,7 +87,7 @@ paragraphs :: M.Model -> String -> Array V.Html
 paragraphs m = map (V.node "p" [] <<< A.intercalate [V.node "br" [] []] <<< map (format m) <<< S.split (S.Pattern "\n")) <<< S.split (S.Pattern "\n\n")
 
 time :: String -> String
-time = B.formatDate "" $ D.json {hour: "2-digit", minute: "2-digit"}
+time = B.formatDate (B.Locale "") $ D.json {hour: "2-digit", minute: "2-digit"}
 
 attachment :: X.Attachment -> V.Html
 attachment item = case item.kind of

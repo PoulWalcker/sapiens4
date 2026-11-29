@@ -31,7 +31,17 @@ import qualified Network.WebSockets as WS
 import System.Timeout
 
 
-data Relay = Relay { relayDB :: A.Store, relayClock :: Clock.Clock, relayClose :: IO (), relayOrigin :: Text, relayAdmin :: Text, relayBeta :: Bool, relayRepo :: FilePath, relayPeers :: MVar (M.Map (Text,Text) (Text,WS.Connection)), relayCount :: MVar Int }
+data Relay = Relay
+  { relayDB :: A.Store
+  , relayClock :: Clock.Clock
+  , relayClose :: IO ()
+  , relayOrigin :: Text
+  , relayAdmin :: Text
+  , relayBeta :: Bool
+  , relayRepo :: FilePath
+  , relayPeers :: MVar (M.Map (Text,Text) (Text,WS.Connection))
+  , relayCount :: MVar Int
+  }
 newRelay :: FilePath -> FilePath -> Text -> Text -> Bool -> IO Relay
 newRelay repo path admin url beta = do
  require (T.length admin >= 32 && T.all isAscii admin) 400 "SAPIENS_RELAY_ADMIN_TOKEN must contain at least 32 ASCII characters"
@@ -71,12 +81,12 @@ relayApplication relay req respond = do
        else pure empty
       if target == "/beta/api/rooms" && method == "POST" then do
        require (relayBeta relay) 404 "Beta access is unavailable. Use your own relay."
-       relayResponse relay 200 <$> transact (relayDB relay) "POST" ["api","rooms"] "" body (relayAdmin relay) True
+       relayResponse relay 200 <$> transact (relayDB relay) "POST" ["api","rooms"] (Access "" (relayAdmin relay)) body True
       else do
        let auth = maybe "" TE.decodeUtf8 (lookup hAuthorization (requestHeaders req))
            bearer = T.drop 7 auth
        require ("Bearer " `T.isPrefixOf` auth && not (T.null bearer) && T.length bearer <= 256 && T.all (\c -> ord c >=33 && ord c<=126) bearer) 401 "Bearer token required"
-       relayResponse relay 200 <$> transact (relayDB relay) method (filter (/="") (T.splitOn "/" target)) bearer body (relayAdmin relay) False)
+       relayResponse relay 200 <$> transact (relayDB relay) method (filter (/="") (T.splitOn "/" target)) (Access bearer (relayAdmin relay)) body False)
 relayHeaders :: Relay -> Text -> ResponseHeaders
 relayHeaders relay mime = headers mime ++ [("Content-Security-Policy",TE.encodeUtf8 ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' " <> wsOrigin <> "; img-src 'self' blob: data:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))]
  where wsOrigin = (if "https:" `T.isPrefixOf` relayOrigin relay then "wss" else "ws") <> T.dropWhile (/=':') (relayOrigin relay)
@@ -124,7 +134,7 @@ socketApp relay pending = do
     let room = at auth "room"; bearer = at auth "token"; key = (room,hashText bearer)
         path = ["api","rooms",room,"messages"]
     require (at auth "type" == "auth" && T.length room >=32 && T.length room <=64 && T.all (\c->isAscii c && (isAlphaNum c || c `elem` ("_-"::String))) room && T.length bearer>=32 && T.length bearer<=256 && T.all (\c->ord c>=33 && ord c<=126) bearer) 401 "Invalid mailbox authentication"
-    void (transact (relayDB relay) "GET" path bearer empty (relayAdmin relay) False)
+    void (transact (relayDB relay) "GET" path (Access bearer (relayAdmin relay)) empty False)
     identity <- newId
     old <- modifyMVar (relayPeers relay) (\peers -> pure (M.insert key (identity,conn) peers,M.lookup key peers))
     forM_ old (\(_,previous) -> void (async (WS.sendCloseCode previous 4002 ("Connected in another tab"::Text))))
@@ -137,7 +147,7 @@ socketApp relay pending = do
         deliverTick = do
          active <- current
          unless active (failure 401 "Connected in another tab")
-         result <- transact (relayDB relay) "GET" path bearer empty (relayAdmin relay) False
+         result <- transact (relayDB relay) "GET" path (Access bearer (relayAdmin relay)) empty False
          live <- roomMessages (relayDB relay) room
          batch <- modifyMVar inflight (pure . deliveryBatch (S.fromList [int (get v "id") | v<-live]) result)
          forM_ batch (send . put "type" (str "messages"))
@@ -150,10 +160,10 @@ socketApp relay pending = do
          result <- try $ case at value "type" of
           "send" -> do
            require (BL.length (encode (get value "frame")) <= fromIntegral maxFrame) 413 "Frame too large"
-           transact (relayDB relay) "POST" path bearer (get value "frame") (relayAdmin relay) False
+           transact (relayDB relay) "POST" path (Access bearer (relayAdmin relay)) (get value "frame") False
           "ack" -> do
            require (int (get value "message")>0) 400 "Unsupported socket operation"
-           reply <- transact (relayDB relay) "DELETE" (path++[T.pack (show (int (get value "message")))]) bearer empty (relayAdmin relay) False
+           reply <- transact (relayDB relay) "DELETE" (path++[T.pack (show (int (get value "message")))]) (Access bearer (relayAdmin relay)) empty False
            modifyMVar_ inflight (pure . S.delete (int (get value "message")))
            pure reply
           _ -> failure 400 "Unsupported socket operation"

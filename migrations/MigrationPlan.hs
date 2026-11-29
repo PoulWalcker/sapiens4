@@ -8,8 +8,6 @@ data Migration = Migration
  { fromVersion :: AppVersion, toVersion :: AppVersion
  , applyMigration :: A.Store -> IO () }
 
--- Validate the entire route before running any step. Never guess across a gap,
--- branch, cycle or downgrade. Every step and its marker commit together.
 plan :: [Migration] -> AppVersion -> AppVersion -> Either String [Migration]
 plan steps source target = go [] source where
  go seen version

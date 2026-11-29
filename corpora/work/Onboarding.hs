@@ -57,6 +57,9 @@ withOwnedProcess command run = bracket acquire release (run . fst)
   void (waitForProcess process)
   forM_ [input,output,errors] $ mapM_ (\h -> hClose h `catch` (\(_::IOException) -> pure ()))
 
+signInCheckMicros :: Int
+signInCheckMicros = 10000000
+
 cliStatus :: IO (Maybe FilePath) -> IO [(String,String)] -> [String] -> IO T.Text
 cliStatus findBinary environmentOf args = do
  binary <- findBinary
@@ -65,7 +68,7 @@ cliStatus findBinary environmentOf args = do
   Just path -> (do
    environment <- environmentOf
    result <- withOwnedProcess (proc path args) {env=Just environment,std_in=NoStream,std_out=NoStream,std_err=NoStream}
-    (\(_,_,_,process) -> timeout 10000000 (waitForProcess process))
+    (\(_,_,_,process) -> timeout signInCheckMicros (waitForProcess process))
    pure (case result of
     Just ExitSuccess -> "signed_in"
     Just _ -> "sign_in_required"
