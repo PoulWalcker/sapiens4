@@ -13,11 +13,13 @@ import System.FilePath
 import System.IO
 #ifdef mingw32_HOST_OS
 import Foreign.C
-import Control.Concurrent (threadDelay)
+import qualified Clock
 import System.IO.Error (isPermissionError)
 foreign import ccall unsafe "_wopen" syncOpen :: CWString -> CInt -> CInt -> IO CInt
 foreign import ccall unsafe "_commit" syncCommit :: CInt -> IO CInt
 foreign import ccall unsafe "_close" syncClose :: CInt -> IO CInt
+renameAttempts :: Int
+renameAttempts = 4
 #else
 import qualified System.Posix.IO as P
 import qualified System.Posix.Unistd as P
@@ -64,9 +66,11 @@ atomicBytes path bytes = do
    P.fileSynchronise fd `finally` P.closeFd fd
 #endif
 #ifdef mingw32_HOST_OS
-   let publish attempt = renameFile tmp path `catch` \(e::IOException) ->
-         if isPermissionError e && attempt < (100::Int) then threadDelay 10000 >> publish (attempt+1) else throwIO e
-   publish 0
+   let locked e = isPermissionError e
+       publish clock attempt = renameFile tmp path `catch` \(e::IOException) ->
+         if locked e && attempt < renameAttempts then Clock.after clock 1 >> publish clock (attempt+1) else throwIO e
+   renameFile tmp path `catch` \(e::IOException) ->
+     if locked e then bracket Clock.start Clock.stop (\clock -> publish clock 1) else throwIO e
 #else
    renameFile tmp path
 #endif

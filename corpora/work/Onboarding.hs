@@ -1,6 +1,7 @@
 {-# LANGUAGE CPP #-}
 module Onboarding where
 
+import qualified Clock
 import Types
 import qualified Provider as P
 import Population (readProviders, Provider(..), Providers(..))
@@ -18,21 +19,20 @@ import System.Exit
 import System.Info
 import System.IO
 import System.Process hiding (runProcess)
-import System.Timeout
 #ifndef mingw32_HOST_OS
 import System.Posix.Signals
 #endif
 
-data Onboarding = Onboarding FilePath (MVar (Bool,[Async T.Text]))
+data Onboarding = Onboarding FilePath Clock.Clock (MVar (Bool,[Async T.Text]))
 
-openOnboarding :: FilePath -> IO Onboarding
-openOnboarding root = Onboarding root <$> newMVar (False,[])
+openOnboarding :: FilePath -> Clock.Clock -> IO Onboarding
+openOnboarding root clock = Onboarding root clock <$> newMVar (False,[])
 
 closeOnboarding :: Onboarding -> IO ()
-closeOnboarding (Onboarding _ checks) = modifyMVar_ checks $ \(_,active) -> mapM_ cancel active >> pure (True,[])
+closeOnboarding (Onboarding _ _ checks) = modifyMVar_ checks $ \(_,active) -> mapM_ cancel active >> pure (True,[])
 
 trackedCheck :: Onboarding -> IO T.Text -> IO T.Text
-trackedCheck (Onboarding _ checks) runCheck = bracket acquire release wait
+trackedCheck (Onboarding _ _ checks) runCheck = bracket acquire release wait
  where
  acquire = modifyMVar checks $ \(closed,active) -> do
   require (not closed) 503 "Sapiens is shutting down."
@@ -57,33 +57,33 @@ withOwnedProcess command run = bracket acquire release (run . fst)
   void (waitForProcess process)
   forM_ [input,output,errors] $ mapM_ (\h -> hClose h `catch` (\(_::IOException) -> pure ()))
 
-signInCheckMicros :: Int
-signInCheckMicros = 10000000
+signInCheckPulses :: Integer
+signInCheckPulses = 20
 
-cliStatus :: IO (Maybe FilePath) -> IO [(String,String)] -> [String] -> IO T.Text
-cliStatus findBinary environmentOf args = do
+cliStatus :: Clock.Clock -> IO (Maybe FilePath) -> IO [(String,String)] -> [String] -> IO T.Text
+cliStatus clock findBinary environmentOf args = do
  binary <- findBinary
  case binary of
   Nothing -> pure "missing"
   Just path -> (do
    environment <- environmentOf
    result <- withOwnedProcess (proc path args) {env=Just environment,std_in=NoStream,std_out=NoStream,std_err=NoStream}
-    (\(_,_,_,process) -> timeout signInCheckMicros (waitForProcess process))
+    (\(_,_,_,process) -> Clock.within clock signInCheckPulses (waitForProcess process))
    pure (case result of
     Just ExitSuccess -> "signed_in"
     Just _ -> "sign_in_required"
     Nothing -> "unavailable")) `catch` (\(_::IOException) -> pure "unavailable")
 
 onboardingView :: Onboarding -> IO Value
-onboardingView onboarding@(Onboarding root _) = do
+onboardingView onboarding@(Onboarding root clock _) = do
  configured <- readProviders root
  let providers = providersList configured
- found <- mapConcurrently (\provider -> trackedCheck onboarding (cliStatus (P.providerBinary provider) getEnvironment (providerStatus provider))) providers
+ found <- mapConcurrently (\provider -> trackedCheck onboarding (cliStatus clock (P.providerBinary provider) getEnvironment (providerStatus provider))) providers
  pure (obj [("providers",arr ([obj [("id",str (providerName (providerId provider))),("name",str (providerLabel provider)),("status",str status),("login",str (providerLogin provider))] | (provider,status) <- zip providers found]
   ++ [obj [("id",str key),("name",str name),("status",str "coming_soon")] | (key,name) <- M.toList (providersUpcoming configured)]))])
 
 computerView :: Onboarding -> IO Value
-computerView (Onboarding root _) = do
+computerView (Onboarding root _ _) = do
  binary <- C.blindlyBinary root
  built <- doesFileExist binary
  computer <- if not built then pure "missing" else if os/="darwin" then pure "not_required" else do
@@ -98,7 +98,7 @@ computerView (Onboarding root _) = do
  pure (obj [("computer_permission",str computer),("computer_available",Bool built)])
 
 computerAction :: Onboarding -> Value -> IO Value
-computerAction onboarding@(Onboarding root _) value = do
+computerAction onboarding@(Onboarding root _ _) value = do
  case at value "action" of
   "permission" -> do
    require (os=="darwin") 400 "Accessibility approval is only required on macOS."

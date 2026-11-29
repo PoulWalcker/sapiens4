@@ -177,9 +177,9 @@ executable sapiens-macos
 
 executable sapiens-macos-starter
   import: runtime, macos-update
-  hs-source-dirs: environments/macos, environments/update
+  hs-source-dirs: environments/macos, environments/update, corpora/state
   main-is: Starter.hs
-  other-modules: UpdateState
+  other-modules: UpdateState, Clock
   if !os(osx)
     buildable: False
 
@@ -239,9 +239,9 @@ executable sapiens-windows
 
 executable sapiens-starter
   import: runtime
-  hs-source-dirs: environments/windows, environments/update
+  hs-source-dirs: environments/windows, environments/update, corpora/state
   main-is: Starter.hs
-  other-modules: Installation, UpdateState, UpdatePlatform, UpdateNative
+  other-modules: Installation, UpdateState, UpdatePlatform, UpdateNative, Clock
   if os(windows)
     extra-libraries: user32, advapi32
     ghc-options: -optl-mwindows
@@ -252,4 +252,4 @@ executable sapiens-migration-fixture
   import: runtime
   hs-source-dirs: spec/migrations, migrations, corpora/state, environments/update
   main-is: Main.hs
-  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState
+  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState, Clock

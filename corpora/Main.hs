@@ -2,6 +2,7 @@
 module Main where
 
 import Types
+import qualified Clock
 #if defined(mingw32_HOST_OS) || defined(darwin_HOST_OS)
 import Installation (checkCandidateData, withConfigAccess, withInstalledVersion)
 #endif
@@ -35,7 +36,6 @@ import System.FilePath
 import System.Info
 import System.IO
 import System.Process
-import System.Timeout (timeout)
 #ifndef mingw32_HOST_OS
 import System.Posix.Signals
 #else
@@ -104,8 +104,8 @@ repository = do
    let runtime=takeDirectory (takeDirectory (takeDirectory executable))
    assets <- doesFileExist (runtime</>"app/shell/index.html")
    canonicalizePath (if assets then runtime else if here then cwd else runtime)
-idleReportMicros :: Int
-idleReportMicros = 5000000
+idleReportPulses :: Integer
+idleReportPulses = 10
 
 hostMain :: FilePath -> [String] -> IO ()
 hostMain root args = do
@@ -147,7 +147,7 @@ hostMain root args = do
              Just _ -> Nothing
              Nothing -> Just problem
             reportIdle action = do
-             result <- tryJust synchronous (timeout idleReportMicros action)
+             result <- tryJust synchronous (Clock.within (serviceClock (hostService host)) idleReportPulses action)
              reply $ case result of
               Right (Just True) -> Update.Quiet
               Right (Just False) -> Update.Busy

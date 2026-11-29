@@ -37,12 +37,12 @@ relayChecks path = do
   time <- seconds
   let room name expires = obj [("id",str name),("desktop",str (M.hashText "desktop-token")),("phone",str (M.hashText "phone-token")),("expires",expires)]
       message ident owner expires = obj [("id",num ident),("room",str owner),("recipient",str "phone"),("frame",obj [("ciphertext",str "payload")]),("expires",toJSON expires)]
-      saveMessage ident owner expires = M.putRow store "messages" (M.messageIdentity owner (num ident)) (message ident owner expires)
+      saveMessage ident owner expires = M.putRow store (M.RowKey "messages" (M.messageIdentity owner (num ident))) (message ident owner expires)
   A.transaction store $ do
-   M.putRow store "rooms" "expired-room" (room "expired-room" (toJSON (time-1)))
-   M.putRow store "rooms" "live-room" (room "live-room" Null)
-   M.putRow store "rooms" "trusted-room" (room "trusted-room" (toJSON (time-1)))
-   M.putRow store "rooms" "trusted-room" (room "trusted-room" Null)
+   M.putRow store (M.RowKey "rooms" "expired-room") (room "expired-room" (toJSON (time-1)))
+   M.putRow store (M.RowKey "rooms" "live-room") (room "live-room" Null)
+   M.putRow store (M.RowKey "rooms" "trusted-room") (room "trusted-room" (toJSON (time-1)))
+   M.putRow store (M.RowKey "rooms" "trusted-room") (room "trusted-room" Null)
    saveMessage 1 "expired-room" (time+1000)
    saveMessage 2 "live-room" (time-1)
    saveMessage 3 "live-room" (time+1000)
@@ -53,9 +53,9 @@ relayChecks path = do
   trusted <- M.row store "rooms/trusted-room"
   indexes <- K.values store "expiry/"
   A.transaction store $ forM_ [10..309] $ \ident -> saveMessage ident "live-room" (time-1)
-  batch <- M.transact store "GET" ["api","rooms","live-room","messages"] "phone-token" empty "admin" False
+  batch <- M.transact store "GET" ["api","rooms","live-room","messages"] (M.Access "phone-token" "admin") empty False
   A.transaction store (M.expire store time)
-  void (M.transact store "DELETE" ["api","rooms","live-room","messages","3"] "phone-token" empty "admin" False)
+  void (M.transact store "DELETE" ["api","rooms","live-room","messages","3"] (M.Access "phone-token" "admin") empty False)
   remaining <- M.roomMessages store "live-room"
   remainingIndexes <- K.values store "expiry/"
   retained <- K.history store

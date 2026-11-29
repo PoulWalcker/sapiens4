@@ -4,6 +4,7 @@ module DesktopStorage
     acceptTerms, requireTerms, startupTelemetryArguments, legalDocument
   ) where
 
+import qualified Clock
 import Control.Exception (SomeException, IOException, try)
 import Control.Monad (forM_, guard, unless)
 import Data.IORef
@@ -22,7 +23,6 @@ import Network.URI
 import System.IO (Handle, hGetLine, hIsEOF)
 import System.Directory (doesFileExist)
 import System.FilePath
-import System.Timeout (timeout)
 import Types (readJSON, writeJSON, get)
 import Telemetry (startupConsentOption)
 
@@ -101,15 +101,15 @@ storageMode :: StorageChoice -> String
 storageMode StartNew = "new"
 storageMode _ = "existing"
 
-serverReadyMicros :: Int
-serverReadyMicros = 35000000
+serverReadyPulses :: Integer
+serverReadyPulses = 70
 
-awaitServerAddress :: Handle -> IO URI
-awaitServerAddress output = await False
+awaitServerAddress :: Clock.Clock -> Handle -> IO URI
+awaitServerAddress clock output = await False
  where
  await opening = do
   let next = hIsEOF output >>= \ended -> if ended then storageError startupMessage else hGetLine output
-  line <- if opening then next else timeout serverReadyMicros next >>= maybe (storageError "The application server did not become ready within 35 seconds.") pure
+  line <- if opening then next else Clock.within clock serverReadyPulses next >>= maybe (storageError "The application server did not become ready within 35 seconds.") pure
   case stripPrefix startupErrorPrefix line of
    Just encoded -> storageError (either (\problem -> startupMessage ++ " " ++ problem) id (eitherDecodeStrict $ TE.encodeUtf8 $ T.pack encoded))
    Nothing | line==openingStorage -> await True

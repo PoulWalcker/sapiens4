@@ -11,20 +11,21 @@ import qualified Data.Map.Strict as M
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Network.WebSockets as WS
-import System.Timeout (timeout)
+import qualified Clock
 
 data PendingCrypto = PendingCrypto Int (TMVar (Either APIError Value))
 data BrowserCrypto = BrowserCrypto
  { cryptoSerial :: TVar Int
  , cryptoWindows :: TVar (M.Map Int (TQueue Value))
  , cryptoPending :: TVar (M.Map Text PendingCrypto)
+ , cryptoClock :: Clock.Clock
  }
 
-newBrowserCrypto :: IO BrowserCrypto
-newBrowserCrypto = BrowserCrypto <$> newTVarIO 0 <*> newTVarIO M.empty <*> newTVarIO M.empty
+newBrowserCrypto :: Clock.Clock -> IO BrowserCrypto
+newBrowserCrypto clock = BrowserCrypto <$> newTVarIO 0 <*> newTVarIO M.empty <*> newTVarIO M.empty <*> pure clock
 
-windowAnswerMicros :: Int
-windowAnswerMicros = 15000000
+windowAnswerPulses :: Integer
+windowAnswerPulses = 30
 
 windowRequired :: APIError
 windowRequired = APIError 503 "Keep a Sapiens4 window open for remote control."
@@ -53,7 +54,7 @@ browserCall crypto operation input = mask $ \restore -> do
   writeTVar (cryptoPending crypto) (M.insert identity (PendingCrypto owner answer) pending)
   writeTQueue queue (obj [("id",str identity),("operation",str operation),("input",input)])
   pure (identity,answer)
- result <- restore (timeout windowAnswerMicros (atomically $ takeTMVar answer))
+ result <- restore (Clock.within (cryptoClock crypto) windowAnswerPulses (atomically $ takeTMVar answer))
   `finally` atomically (modifyTVar' (cryptoPending crypto) (M.delete identity))
  maybe (throwIO windowRequired) (either throwIO pure) result
 

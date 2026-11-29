@@ -34,13 +34,13 @@ import Network.HTTP.Client.TLS (tlsManagerSettings)
 import Network.HTTP.Types.Status (statusCode)
 import Paths_sapiens_domain (version)
 import RuntimePaths (configDirectory)
+import qualified Clock
 import System.Directory
 import System.Environment (lookupEnv)
 import System.FilePath
 import System.Info (arch)
 import System.IO
 import System.IO.Error (isDoesNotExistError)
-import System.Timeout (timeout)
 import TelemetryWire
 import TelemetryDevice
 
@@ -99,8 +99,9 @@ requestMetadata transport value = KM.insert "request_transport" (String name) (c
 originPath :: B.ByteString
 originPath = BC.pack "/"
 
-consentNoticeMicros :: Int
-consentNoticeMicros = 1000000
+consentNoticePulses, requestPulses :: Integer
+consentNoticePulses = 2
+requestPulses = 20
 
 queueLimit, batchDelayMicros, requestTimeoutMicros, contextReserveBytes :: Int
 queueLimit = 100
@@ -132,7 +133,7 @@ data Pending = Pending { pendingAt :: Integer, pendingValue :: Value }
 data Telemetry = Telemetry
  { savedSettings :: MVar Saved, settingsPath :: Maybe FilePath, senderStatus :: TVar SenderStatus
  , consent :: TVar Bool, consentEpoch :: TVar Integer, pendingEvents :: TVar (Seq.Seq Pending), senderThread :: Maybe (Async ())
- , hostContext :: Value, nativeDevice :: TVar (Maybe (Maybe DeviceIdentity)), origin :: Maybe Request, manager :: IO Manager, deliveryLock :: MVar () }
+ , hostContext :: Value, nativeDevice :: TVar (Maybe (Maybe DeviceIdentity)), origin :: Maybe Request, manager :: IO Manager, deliveryLock :: MVar (), pulse :: Clock.Clock }
 
 readSaved :: FilePath -> IO Saved
 readSaved path = catchJust (guard . isDoesNotExistError)
@@ -142,14 +143,14 @@ readSaved path = catchJust (guard . isDoesNotExistError)
 writeSaved :: FilePath -> Saved -> IO ()
 writeSaved = TypedFiles.writeValue
 
-openTelemetry :: RuntimeKind -> Maybe Bool -> IO Telemetry
+openTelemetry :: Clock.Clock -> RuntimeKind -> Maybe Bool -> IO Telemetry
 openTelemetry = openTelemetryUsing (newManager tlsManagerSettings)
 
-openTelemetryWith :: Manager -> RuntimeKind -> Maybe Bool -> IO Telemetry
+openTelemetryWith :: Manager -> Clock.Clock -> RuntimeKind -> Maybe Bool -> IO Telemetry
 openTelemetryWith = openTelemetryUsing . pure
 
-openTelemetryUsing :: IO Manager -> RuntimeKind -> Maybe Bool -> IO Telemetry
-openTelemetryUsing create runtime choice = do
+openTelemetryUsing :: IO Manager -> Clock.Clock -> RuntimeKind -> Maybe Bool -> IO Telemetry
+openTelemetryUsing create clock runtime choice = do
  loaded <- try $ do
   path <- (</> "telemetry.json") <$> configDirectory
   value <- readSaved path
@@ -178,7 +179,7 @@ openTelemetryUsing create runtime choice = do
       value <- maybe create pure cached
       pure (Just value,value)
  let context = object ["app_version" .= showVersion version,"host_os" .= nativeOS,"host_arch" .= arch,"runtime_kind" .= (if runtime==Desktop then "desktop" else "headless" :: Text)]
- let telemetry = Telemetry saved file state active epoch queue Nothing context device request http delivery
+ let telemetry = Telemetry saved file state active epoch queue Nothing context device request http delivery clock
  mask $ \restore -> do
   restore (forM_ choice (void . saveConsent False telemetry))
   task <- asyncWithUnmask (\unmask -> unmask (sender telemetry))
@@ -273,7 +274,7 @@ saveConsent explicit telemetry on = mask $ \restore -> do
     row <- eventValue time (TelemetryConsentChanged on) Nothing KM.empty
     if on then enqueue telemetry epoch row else when wasReporting $ forM_ credentials $ \auth -> do
      context <- batchContext telemetry auth
-     void $ timeout consentNoticeMicros $ post telemetry epoch False eventsPath (Just auth) (batchEnvelope context [row]))
+     void $ Clock.within (pulse telemetry) consentNoticePulses $ post telemetry epoch False eventsPath (Just auth) (batchEnvelope context [row]))
     `catch` \(_::IOException) -> pure ()
    pure (Right ())
 
@@ -353,7 +354,7 @@ post telemetry epoch expected route credentials value = withMVar (deliveryLock t
        , requestHeaders=[("Content-Type","application/json")]
        , responseTimeout=responseTimeoutMicro requestTimeoutMicros, redirectCount=0
        , checkResponse = \_ _ -> pure () }
-  let send = timeout requestTimeoutMicros $ (do
+  let send = Clock.within (pulse telemetry) requestPulses $ (do
        http <- manager telemetry
        active <- atomically $ permitted telemetry epoch expected
        if not active then pure Unavailable else withResponse outgoing http $ \response -> do

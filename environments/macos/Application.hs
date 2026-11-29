@@ -4,6 +4,7 @@
 module Application where
 
 import Control.Concurrent
+import qualified Clock
 import Control.Concurrent.Async
 import Control.Exception
 import Control.Monad
@@ -40,7 +41,6 @@ import System.FilePath
 import System.IO
 import System.Process hiding (shell)
 import System.Process.Internals (withProcessHandle, ProcessHandle(waitpidLock), ProcessHandle__(..))
-import System.Timeout
 import System.Exit (ExitCode(..))
 import System.Posix.Process (getProcessID, getProcessGroupIDOf)
 import System.Posix.Signals (signalProcess, signalProcessGroup, sigKILL)
@@ -72,6 +72,7 @@ data Application = Application
     , preferencesFile :: FilePath
     , preferencesDirty :: MVar Bool
     , quitting :: IORef Bool
+    , pulse :: Clock.Clock
     }
 
 data ServerProcess = ServerProcess
@@ -84,6 +85,7 @@ data ServerProcess = ServerProcess
     , serverDirectory :: FilePath
     , updateReplies :: Chan String
     , updateGuard :: MVar ()
+    , serverPulse :: Clock.Clock
     }
 
 post :: Application -> IO () -> IO ()
@@ -141,10 +143,10 @@ launchServer application destination command = mask $ \restore -> do
                 hFlush logFile) `catch` (\(_ :: IOException) -> pure ())) `finally` close errors) `onException` cleanup
     replies <- newChan
     guard <- newMVar ()
-    let server = ServerProcess process group input output reader Nothing destination replies guard
+    let server = ServerProcess process group input output reader Nothing destination replies guard (pulse application)
     writeIORef (child application) (Just server)
     mapM_ (\h -> hSetEncoding h utf8 >> hSetNewlineMode h universalNewlineMode) [input,output] `onException` stopOwnedServer application
-    ready <- restore (T.pack . show <$> awaitServerAddress output)
+    ready <- restore (T.pack . show <$> awaitServerAddress (pulse application) output)
         `onException` stopOwnedServer application
     drain <- async $ (forever (do
         line <- hGetLine output
@@ -163,8 +165,8 @@ withServerHandle process action = withMVar (waitpidLock process) $ \_ -> withPro
 exited :: ProcessID -> IO Bool
 exited pid = (/=0) <$> throwErrnoIfMinus1Retry "waitid" (processExited pid)
 
-processListMicros :: Int
-processListMicros = 2000000
+processListPulses :: Integer
+processListPulses = 4
 
 data PageLocation = PageLocation Text Text
 
@@ -188,7 +190,7 @@ serverProcesses server = withServerHandle (serverHandle server) $ \state -> case
                 racedExit <- exited pid
                 unless racedExit (ioError (userError "The application server no longer owns its session."))
         let session=serverSession server
-        result <- timeout processListMicros (readProcessWithExitCode "/bin/ps" ["-axo","pid=,stat="] "")
+        result <- Clock.within (serverPulse server) processListPulses (readProcessWithExitCode "/bin/ps" ["-axo","pid=,stat="] "")
         pids <- case result of
             Just (ExitSuccess,output,_) -> pure [p | line <- lines output, [raw,status] <- [words line], 'Z' `notElem` status, Just p <- [readMaybe raw]]
             _ -> ioError (userError "Could not enumerate the application server session.")
@@ -205,18 +207,19 @@ killServerGroup process = withServerHandle process $ \state -> case state of
             when (group==pid) (signalProcessGroup sigKILL group)
     _ -> pure ()
 
-gracefulStopMicros, forcedStopMicros :: Int
-gracefulStopMicros = 10000000
-forcedStopMicros = 5000000
+gracefulStopPulses, forcedStopPulses, workspaceLoadPulses :: Integer
+gracefulStopPulses = 20
+forcedStopPulses = 10
+workspaceLoadPulses = 70
 
 stopServer :: ServerProcess -> IO Bool
 stopServer server = mask_ $ do
-    graceful <- timeout gracefulStopMicros $ do
+    graceful <- Clock.within (serverPulse server) gracefulStopPulses $ do
         sent <- (hPutStrLn input hostStopLine >> hFlush input >> pure True) `catch` (\(_ :: IOException) -> pure False)
         close input
         void (waitForProcess process)
         pure sent
-    confirmed <- timeout forcedStopMicros $ do
+    confirmed <- Clock.within (serverPulse server) forcedStopPulses $ do
         signal (killServerGroup process)
         let sweep clean = do
                 owned <- serverProcesses server
@@ -226,7 +229,7 @@ stopServer server = mask_ $ do
                             session <- processSession pid
                             when (session==root) (signal (signalProcess sigKILL pid))
                         _ -> pure ()
-                    threadDelay 50000
+                    Clock.after (serverPulse server) 1
                     sweep False
         cleanSession <- sweep True
         code <- waitForProcess process
@@ -504,7 +507,8 @@ runSession isFixture initialAddress = do
         (dictionary,legacy) <- loadPreferences config path
         pure (path,dictionary,legacy)
     dirty <- newMVar imported
-    let state = Application application b win tasks isFixture process address worker busy loaded runtime selection problem signal generation recovery preferences preferencesPath dirty closing
+    clock <- Clock.start
+    let state = Application application b win tasks isFixture process address worker busy loaded runtime selection problem signal generation recovery preferences preferencesPath dirty closing clock
     (do
         target <- installMethods state
         initialize state target initialAddress
@@ -668,7 +672,7 @@ installServer application readyAddress guestScript directory = do
         installClientPreferences application view readyAddress directory
         loadURL view readyAddress
         attempt <- readIORef (attemptNumber application)
-        worker <- async $ threadDelay 35000000 >> postAttempt application attempt (do
+        worker <- async $ Clock.after (pulse application) workspaceLoadPulses >> postAttempt application attempt (do
             selection <- readIORef (selectedRoot application)
             when (selection==Just directory) $ recoverStartup application "Your workspace did not load within 35 seconds. Your saved storage selection is unchanged.")
         writeIORef (startup application) (Just worker)
@@ -784,7 +788,7 @@ updateCommand :: Application -> HostCommand -> IO (Maybe HostReply)
 updateCommand application command = do
     server <- readIORef (child application) >>= maybe (fail "Application server is not running") pure
     reader <- maybe (fail "Application output reader unavailable") pure (serverDrain server)
-    Update.sendUpdateCommand (updateGuard server) (serverInput server) (updateReplies server) reader command
+    Update.sendUpdateCommand (pulse application) (updateGuard server) (serverInput server) (updateReplies server) reader command
 
 reportUpdate :: Application -> Update.UpdateNotice -> IO ()
 reportUpdate application state = do
@@ -819,6 +823,7 @@ beginUpdate application = do
                         , Update.commandHost=updateCommand application
                         , Update.savePreferences=flushPreferences application
                         , Update.stopHost=stop
+                        , Update.handoffClock=pulse application
                         } UpdateRoots {dataRoot=serverDirectory server, configRoot=config}
                 post application $ case result of
                     Left problem -> do

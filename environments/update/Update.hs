@@ -26,7 +26,7 @@ import System.Environment
 import System.Exit (exitFailure)
 import System.FilePath
 import System.IO
-import System.Timeout (timeout)
+import qualified Clock
 import UpdateState
 import UpdatePlatform
 import UpdateBackup
@@ -99,8 +99,8 @@ data UpdateBusy = UpdateBusy deriving Show
 instance Exception UpdateBusy where
  displayException _ = "Sapiens is busy. Finish accepted work before updating."
 
-sendUpdateCommand :: MVar () -> Handle -> Chan String -> Async () -> HostCommand -> IO (Maybe HostReply)
-sendUpdateCommand commandLock input replies reader command = withMVar commandLock $ \_ -> do
+sendUpdateCommand :: Clock.Clock -> MVar () -> Handle -> Chan String -> Async () -> HostCommand -> IO (Maybe HostReply)
+sendUpdateCommand clock commandLock input replies reader command = withMVar commandLock $ \_ -> do
  token <- show . hashUnique <$> newUnique
  hPutStrLn input (renderHostCommand command ++ " " ++ token)
  hFlush input
@@ -110,7 +110,7 @@ sendUpdateCommand commandLock input replies reader command = withMVar commandLoc
      response = race (waitCatch reader) awaitReply
  outcome <- case command of
   PrepareReady -> Just <$> response
-  _ -> timeout hostReplyMicros response
+  _ -> Clock.within clock hostReplyPulses response
  case outcome of
   Just (Right reply) -> pure (parseHostReply reply)
   Just (Left _) -> fail "Application server exited during update coordination"
@@ -121,6 +121,7 @@ data UpdateHandoff = UpdateHandoff
  , commandHost :: HostCommand -> IO (Maybe HostReply)
  , savePreferences :: IO ()
  , stopHost :: IO ()
+ , handoffClock :: Clock.Clock
  }
 
 updateAndRestart :: UpdateHandoff -> UpdateRoots -> IO ()
@@ -132,13 +133,13 @@ updateAndRestart handoff directories = do
   next <- freshVersion
   handoffStarted <- newIORef False
   result <- try $ do
-   unmask (requestUpdate root owner next)
-   withCandidate (versionExecutable root owner) ["--update-coordinate",versionName next,dataRoot directories,configRoot directories] [] $ \coordinator -> do
+   unmask (requestUpdate (handoffClock handoff) root owner next)
+   withCandidate (handoffClock handoff) (versionExecutable root owner) ["--update-coordinate",versionName next,dataRoot directories,configRoot directories] [] $ \coordinator -> do
     let quiet = requireIdle Quiesce "Sapiens could not pause safely. Update cancelled."
     (do
       unmask $ do
        showPreparing handoff
-       await 15 coordinator CoordinatorListening
+       await listenPulses coordinator CoordinatorListening
        (quiet >> savePreferences handoff) `onException` void (tryUpdate (commandHost handoff Resume))
        stopHost handoff
       candidateOwnership coordinator True)
@@ -157,8 +158,8 @@ updateAndRestart handoff directories = do
   Just Busy -> throwIO UpdateBusy
   _ -> fail message
 
-requestUpdate :: FilePath -> Version -> Version -> IO ()
-requestUpdate root owner next = mask $ \restore -> do
+requestUpdate :: Clock.Clock -> FilePath -> Version -> Version -> IO ()
+requestUpdate clock root owner next = mask $ \restore -> do
  result <- try $ restore $ do
   validatePath (root </> "versions")
   manager <- newManager tlsManagerSettings
@@ -169,7 +170,7 @@ requestUpdate root owner next = mask $ \restore -> do
    in loop
   validatePath payload
   verifyPayloadDigest (releaseDigest release) payload
-  stagePayload (versionExecutable root owner) payload (versionPath root next)
+  stagePayload clock (versionExecutable root owner) payload (versionPath root next)
   staged <- installedVersion root next
   unless (staged == releaseVersion release) (fail "Update payload version differs from the release tag")
  case result of
@@ -289,7 +290,10 @@ discard paths = forM_ paths $ \path ->
  (pathPresent path >>= flip when (removePathForcibly path)) `catch` \(_::IOException) -> pure ()
 
 coordinate :: CoordinatorIntent -> IO ()
-coordinate intent = do
+coordinate intent = bracket Clock.start Clock.stop $ \clock -> coordinateWith clock intent
+
+coordinateWith :: Clock.Clock -> CoordinatorIntent -> IO ()
+coordinateWith clock intent = do
  (root,owner) <- installed
  dispatch <- bracket (acquire root) releaseLease $ \lease -> do
   state <- readUpdateState root
@@ -329,7 +333,7 @@ coordinate intent = do
        writeUpdateState root (Pending pending)
        pure pending
       downgradeLease lease
-      runCandidate root saved
+      runCandidate clock root saved
     case result of
      Right () -> do
       forM_ (previous selected) $ \old ->
@@ -342,7 +346,7 @@ coordinate intent = do
  case dispatch of
   Running -> pure ()
   Launch version -> launchVersion root version []
-  Recover -> coordinate RecoverOrLaunch
+  Recover -> coordinateWith clock RecoverOrLaunch
  where
  acquire root = case intent of
   StartStaged {} -> acquireLease (leasePath root) True
@@ -365,11 +369,11 @@ commitSelection expected observed = do
  let retained = Previous (current (original expected)) (attempt expected) (backupDigest expected)
  pure (Selection (target expected) (Just retained))
 
-runCandidate :: FilePath -> PendingUpdate -> IO ()
-runCandidate root pending = mask $ \restore -> withCandidate (versionExecutable root (target pending)) []
+runCandidate :: Clock.Clock -> FilePath -> PendingUpdate -> IO ()
+runCandidate clock root pending = mask $ \restore -> withCandidate clock (versionExecutable root (target pending)) []
  [("SAPIENS_UPDATE_ATTEMPT",attemptName (attempt pending)),("SAPIENS_DATA_DIR",dataRoot (roots pending)),("SAPIENS_CONFIG_DIR",configRoot (roots pending))] $ \candidate -> do
   (do
-   restore (await (60 * 60) candidate CandidateReady)
+   restore (await readyPulses candidate CandidateReady)
    alive <- candidateAlive candidate
    unless alive (fail "Candidate exited before commit")
    state <- readUpdateState root
@@ -379,16 +383,18 @@ runCandidate root pending = mask $ \restore -> withCandidate (versionExecutable 
    `onException` (tryUpdate (candidateOwnership candidate False) >>= either (throwIO . CandidateNotJoined) pure)
   restore $ do
    sendCandidate candidate (renderCoordinatorMessage Commit)
-   await 60 candidate CandidateActive
+   await activePulses candidate CandidateActive
 
-hostReplyMicros :: Int
-hostReplyMicros = 15000000
+hostReplyPulses, listenPulses, readyPulses, activePulses :: Integer
+hostReplyPulses = 30
+listenPulses = 30
+readyPulses = 7200
+activePulses = 120
 
-await :: Int -> Candidate -> Milestone -> IO ()
-await seconds candidate milestone =
- timeout limit loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
+await :: Integer -> Candidate -> Milestone -> IO ()
+await ticks candidate milestone =
+ Clock.within (candidateClock candidate) ticks loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
  where
- limit = seconds * 1000000
  expected = renderMilestone milestone
  loop = do
   message <- candidateMessage candidate

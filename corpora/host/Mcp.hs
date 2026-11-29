@@ -1,7 +1,7 @@
 module Mcp (mcpMain) where
 
 import Types
-import Control.Concurrent (threadDelay)
+import qualified Clock
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
@@ -15,14 +15,14 @@ import Network.HTTP.Types.Method (Method)
 import Network.HTTP.Types.Status (statusCode)
 import System.IO
 
-data Endpoint = Endpoint String H.Manager (IO Value -> IO Value)
+data Endpoint = Endpoint String H.Manager (IO Value -> IO Value) Clock.Clock
 
 data Tool = Tool Text Text [(Text,Value)] (Endpoint -> Value -> IO Value)
 
 mcpMain :: (IO Value -> IO Value) -> String -> IO ()
-mcpMain withVersion url = do
+mcpMain withVersion url = bracket Clock.start Clock.stop $ \clock -> do
  manager <- H.newManager H.defaultManagerSettings
- let endpoint = Endpoint url manager withVersion
+ let endpoint = Endpoint url manager withVersion clock
      loop = do
       done <- hIsEOF stdin
       unless done $ do
@@ -66,12 +66,12 @@ tools =
      <> "with wait it first waits until the Sapi has no queued or running turn.")
     [ corpora, sapi
     , ("limit",property "integer" "Number of turns, 1 to 50, default 10")
-    , ("wait",property "integer" "Seconds to wait for running work to finish, 0 to 120, default 0") ] $ \endpoint args -> do
+    , ("wait",property "integer" "Seconds to wait for running work to finish, 0 to 120, default 0") ] $ \endpoint@(Endpoint _ _ _ clock) args -> do
     owner <- ident args "sapi"
     let limit = let n = int (get args "limit") in if n <= 0 then 10 else min 50 n
         settle remaining = do
          state <- within endpoint args "GET" "/api/state" Nothing
-         if any (working owner) (items state "turns") && remaining > 0 then threadDelay 1000000 >> settle (remaining - 1) else pure state
+         if any (working owner) (items state "turns") && remaining > 0 then Clock.after clock 2 >> settle (remaining - 1) else pure state
     state <- settle (max 0 (min 120 (int (get args "wait"))))
     let own = [select ["id","status","input","output","error","created"] turn | turn <- items state "turns", at turn "agent" == owner]
     pure (arr (drop (length own - limit) own))
@@ -114,7 +114,7 @@ working :: Text -> Value -> Bool
 working owner turn = at turn "agent" == owner && case fromJSON (get turn "status") of Success status -> activeStatus status; _ -> False
 
 request :: Endpoint -> Method -> Text -> Maybe Value -> IO Value
-request (Endpoint url manager withVersion) method path body = withVersion $ do
+request (Endpoint url manager withVersion _) method path body = withVersion $ do
  base <- H.parseRequest (url <> T.unpack path)
  let (headers,payload) = case body of
       Nothing -> ([],BL.empty)

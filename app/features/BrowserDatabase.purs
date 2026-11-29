@@ -1,12 +1,11 @@
 module Sapiens.BrowserDatabase where
 
 import Prelude
-import Control.Alt ((<|>))
 import Control.Promise (Promise, fromAff)
 import Data.Argonaut.Core (Json)
 import Data.Either (Either(..))
 import Effect (Effect)
-import Effect.Aff (Aff, Milliseconds(..), attempt, bracket, delay, effectCanceler, makeAff, parallel, sequential, throwError)
+import Effect.Aff (bracket, effectCanceler, makeAff)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Sapiens.Data as D
@@ -30,22 +29,14 @@ transaction store operation = case operation of
   Delete key -> {mode: "readwrite", store, operation: "delete", args: [D.text key]}
 
 database :: Location -> String -> Operation -> Effect (Promise Json)
-database location store operation = fromAff $ race
-  (delay (Milliseconds 3000.0) *> throwError (error "Device storage is unavailable."))
-  (do
-    let failure message = error $ case message of
-          "blocked" -> "Close other tabs and try again."
-          "abort" -> "Device storage failed."
-          _ -> message
-        request = transaction store operation
-    bracket
-      (makeAff \done -> effectCanceler <$> openDatabase location (done <<< Left <<< failure) (done <<< Right))
-      (liftEffect <<< closeDatabase)
-      (\connection -> makeAff \done -> effectCanceler <$> transact connection request (done <<< Left <<< failure) (done <<< Right)))
+database location store operation = fromAff do
+  let failure message = error $ case message of
+        "blocked" -> "Close other tabs and try again."
+        "abort" -> "Device storage failed."
+        _ -> message
+      request = transaction store operation
+  bracket
+    (makeAff \done -> effectCanceler <$> openDatabase location (done <<< Left <<< failure) (done <<< Right))
+    (liftEffect <<< closeDatabase)
+    (\connection -> makeAff \done -> effectCanceler <$> transact connection request (done <<< Left <<< failure) (done <<< Right))
 
-race :: forall a. Aff a -> Aff a -> Aff a
-race left right = do
-  result <- sequential $ parallel (attempt left) <|> parallel (attempt right)
-  case result of
-    Left failure -> throwError failure
-    Right value -> pure value

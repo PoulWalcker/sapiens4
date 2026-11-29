@@ -36,7 +36,7 @@ import qualified Navigation as Navigation
 import System.Environment
 import System.FilePath
 import System.IO
-import System.Timeout (timeout)
+import qualified Clock
 import System.Process (createProcess, proc)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as B
@@ -44,8 +44,9 @@ import qualified Data.ByteString.Lazy as L
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 
-preferencesFlushMicros :: Int
-preferencesFlushMicros = 10000000
+preferencesFlushPulses, workspaceLoadPulses :: Integer
+preferencesFlushPulses = 20
+workspaceLoadPulses = 70
 
 fileScheme :: String -> Bool
 fileScheme scheme = case scheme of
@@ -138,7 +139,7 @@ desktopSession memory probe args host configRoot = do
                   void (tryTakeMVar preferencesFlushed)
                   let export = readIORef shellRef >>= mapM_ (\view -> execute memory view ("window.dispatchEvent(new CustomEvent('sapiens-preferences-flush',{detail:" ++ jsonString nonce ++ "}))") (const (pure ())))
                   postUpdate hwnd export
-                  saved <- timeout preferencesFlushMicros (takeMVar preferencesFlushed)
+                  saved <- Clock.within (hostPulse host) preferencesFlushPulses (takeMVar preferencesFlushed)
                   case saved of
                     Just (Right ()) -> writeIORef preferenceFlushNonce Nothing
                     _ -> fail "Native preferences could not be saved; update cancelled."
@@ -147,6 +148,7 @@ desktopSession memory probe args host configRoot = do
               , Update.commandHost=updateCommand host
               , Update.savePreferences=flush
               , Update.stopHost=stopQuietHost host
+              , Update.handoffClock=hostPulse host
               } UpdateState.UpdateRoots {UpdateState.dataRoot=directory, UpdateState.configRoot=configRoot}
             writeIORef closing True
           let complete = case result of
@@ -312,7 +314,7 @@ desktopSession memory probe args host configRoot = do
             writeIORef selectedRoot (Just (dataDirectory selected,url))
             watchHost selected (post . current . recoverStartup)
             preparing <- Update.preparingUpdate
-            unless preparing $ async (threadDelay 35000000 >> post (current $ do
+            unless preparing $ async (Clock.after (hostPulse host) workspaceLoadPulses >> post (current $ do
               selection <- readIORef selectedRoot
               when (selection==Just (dataDirectory selected,url)) $ recoverStartup "Your workspace did not load within 35 seconds. Your saved storage selection is unchanged.")) >>= writeIORef workerRef . Just
             bootstrap <- readIORef shellRef >>= maybe (ioError $ userError "The application window closed.") pure
@@ -509,7 +511,7 @@ desktopSession memory probe args host configRoot = do
                   writeIORef starting False
                 Right True -> post $ active $ do
                   timer <- async $ do
-                    threadDelay 35000000
+                    Clock.after (hostPulse host) workspaceLoadPulses
                     failed "Sapiens4 did not finish loading the storage screen within 35 seconds."
                   writeIORef workerRef (Just timer)
                   newViewWhile valid memory hwnd shellProfile

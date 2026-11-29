@@ -102,14 +102,11 @@ foreign import subscribeEvent :: EventSource -> String -> (Event -> Effect Unit)
 
 foreign import subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
 
-foreign import data Timer :: Type
 foreign import data Node :: Type
 foreign import data File :: Type
 foreign import data Image :: Type
 foreign import socketState :: Socket -> Effect Int
 foreign import sameSocket :: Socket -> Socket -> Boolean
-foreign import setTimer :: Int -> Effect Unit -> Effect Timer
-foreign import clearTimer :: Timer -> Effect Unit
 foreign import queryAll :: String -> Effect (Array Node)
 foreign import property :: Node -> String -> Effect Json
 foreign import setProperty :: Node -> String -> Json -> Effect Unit

@@ -130,8 +130,6 @@ export const subscribeMedia = query => emit => () => {const media=matchMedia(que
   };
 export const socketState = socket => () => socket.readyState;
 export const sameSocket = a => b => a===b;
-export const setTimer = ms => action => () => setTimeout(action,ms);
-export const clearTimer = timer => () => clearTimeout(timer);
 export const queryAll = selector => () => Array.from(document.querySelectorAll(selector));
 export const property = node => key => () => node[key] ?? null;
 export const setProperty = node => key => value => () => {node[key]=value;};

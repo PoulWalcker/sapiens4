@@ -122,7 +122,7 @@ perform operation input = case operation of
 
 createHost :: Effect (Effect (Promise Unit))
 createHost = do
-  state <- Ref.new {started: false, paused: false, socket: Nothing, reconnect: Nothing}
+  state <- Ref.new {started: false, paused: false, socket: Nothing}
   let
     connect = makeAff \done -> do
       current <- Ref.read state
@@ -153,11 +153,7 @@ createHost = do
             let owns = case owner, active of
                   Just a, Just b -> N.sameSocket a b
                   _, _ -> false
-            when owns $ Ref.modify_ (_ {socket = Nothing}) state
-            paused <- _.paused <$> Ref.read state
-            unless paused do
-              timer <- N.setTimer 1000 $ void $ fromAff connect
-              Ref.modify_ (_ {reconnect = Just timer}) state)
+            when owns $ Ref.modify_ (_ {socket = Nothing}) state)
         Ref.write (Just socket) socketRef
         Ref.modify_ (_ {socket = Just socket}) state
       pure nonCanceler
@@ -165,7 +161,7 @@ createHost = do
     current <- liftEffect $ Ref.read state
     environment <- liftEffect N.environment
     let location = N.parseURL (N.BaseURL "") $ D.s "origin" environment
-    when (not current.started && hostOrigin location == LoopbackHttp) do
+    if current.started then connect else when (hostOrigin location == LoopbackHttp) do
       probe <- attempt $ toAffE $ N.request "/api/host/crypto" {method: "GET", body: "", headers: D.empty}
       case probe of
         Right response | D.n "status" response >= 200.0 && D.n "status" response < 300.0 && D.b "browser_crypto" (D.parse $ D.s "text" response) -> do
@@ -174,7 +170,6 @@ createHost = do
             void $ N.subscribe (N.EventSource "window") "pagehide" \_ -> do
               Ref.modify_ (_ {paused = true}) state
               s <- Ref.read state
-              maybe (pure unit) N.clearTimer s.reconnect
               maybe (pure unit) N.socketClose s.socket
             void $ N.subscribe (N.EventSource "window") "pageshow" \_ -> do
               Ref.modify_ (_ {paused = false}) state

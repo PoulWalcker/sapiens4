@@ -11,7 +11,7 @@ import Data.Maybe (catMaybes)
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Control.Concurrent (threadDelay)
+import qualified Clock
 import Control.Concurrent.Async
 import System.Directory hiding (executable)
 import System.Environment
@@ -70,8 +70,8 @@ verifyPublisher installed payload = do
  unless (code == ExitSuccess && words output == ["verified"]) $
   fail "Update installer Authenticode signature or Sapiens publisher verification failed"
 
-stagePayload :: FilePath -> FilePath -> FilePath -> IO ()
-stagePayload installed payload destination = do
+stagePayload :: Clock.Clock -> FilePath -> FilePath -> FilePath -> IO ()
+stagePayload _ installed payload destination = do
  verifyPublisher installed payload
  createDirectory destination
  code <- runStagingInstaller (proc payload ["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR="++destination])
@@ -90,9 +90,9 @@ launchVersion root version args = do
  void $ createProcess (proc (versionExecutable root version) args)
   {env=Just (filter (\(key,_) -> key /= updateAttemptVariable) inherited),close_fds=True}
 
-data Candidate = Candidate ProcessHandle Handle Handle
-withCandidate :: FilePath -> [String] -> [(String,String)] -> (Candidate -> IO a) -> IO a
-withCandidate executable args overrides = bracket acquire close
+data Candidate = Candidate Clock.Clock ProcessHandle Handle Handle
+withCandidate :: Clock.Clock -> FilePath -> [String] -> [(String,String)] -> (Candidate -> IO a) -> IO a
+withCandidate clock executable args overrides = bracket acquire close
  where
  acquire = do
   inherited <- getEnvironment
@@ -102,30 +102,30 @@ withCandidate executable args overrides = bracket acquire close
     case pipes of
      (Just input,Just output,Nothing,child) -> do
       mapM_ (\stream -> hSetEncoding stream utf8 >> hSetNewlineMode stream universalNewlineMode) [input,output]
-      pure (Candidate child input output)
+      pure (Candidate clock child input output)
      _ -> fail "Candidate process pipes are unavailable"
  abort (input,output,errors,child) =
   (abortJob child `catch` (throwIO . CandidateNotJoined))
    `finally` closeStreams (catMaybes [input,output,errors])
- close (Candidate _ input output) = closeStreams [input,output]
+ close (Candidate _ _ input output) = closeStreams [input,output]
  closeStreams = mapM_ (\h -> hClose h `catch` \(_::IOException) -> pure ())
 candidateMessage :: Candidate -> IO String
-candidateMessage candidate@(Candidate _ _ output) = race exited (hGetLine output) >>= either (const (fail "Candidate exited")) pure
+candidateMessage candidate@(Candidate clock _ _ output) = race exited (hGetLine output) >>= either (const (fail "Candidate exited")) pure
  where
  exited = do
   alive <- candidateAlive candidate
-  when alive (threadDelay 100000 >> exited)
+  when alive (Clock.after clock 1 >> exited)
 
 candidateAlive :: Candidate -> IO Bool
-candidateAlive (Candidate child _ _) = withProcessHandle child $ \state -> case state of
+candidateAlive (Candidate _ child _ _) = withProcessHandle child $ \state -> case state of
  OpenExtHandle handle _ -> (==ProcessRunning) <$> pollProcess handle
  _ -> pure False
 
 sendCandidate :: Candidate -> String -> IO ()
-sendCandidate (Candidate _ input _) message = hPutStrLn input message >> hFlush input
+sendCandidate (Candidate _ _ input _) message = hPutStrLn input message >> hFlush input
 
 candidateOwnership :: Candidate -> Bool -> IO ()
-candidateOwnership (Candidate child _ _) commit =
+candidateOwnership (Candidate clock child _ _) commit =
  if commit then withJob child (\job -> candidateJob job True) else abortJob child
 
 abortJob :: ProcessHandle -> IO ()
@@ -144,6 +144,6 @@ waitForJobExit child = do
        OpenExtHandle _ job -> jobEmpty job
        ClosedHandle _ -> pure True
        OpenHandle _ -> fail "Windows process has no owned job"
-      unless empty (threadDelay 10000 >> awaitEmpty)
+      unless empty (Clock.after clock 1 >> awaitEmpty)
  awaitEmpty
  waitForProcess child

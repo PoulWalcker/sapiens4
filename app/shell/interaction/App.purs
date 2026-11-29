@@ -61,6 +61,7 @@ handle :: C.Runtime -> E.Dispatch
 handle runtime input = session input
   where
   dispatch = handle runtime
+  reconnectHostCrypto = void $ H.fork $ void $ H.liftAff $ try $ toAffE B.startHostCrypto
   checkAppUpdate = do
     m <- H.get
     now <- liftEffect B.now
@@ -97,7 +98,7 @@ handle runtime input = session input
       E.sync runtime
       dispatch TelemetryTick
     Finalize -> liftEffect $ C.dispose runtime
-    Poll -> checkAppUpdate *> dispatch TelemetryTick *> E.runUpdate runtime dispatch U.Poll
+    Poll -> checkAppUpdate *> reconnectHostCrypto *> dispatch TelemetryTick *> E.runUpdate runtime dispatch U.Poll
     TelemetryConsent on -> do
       unless on $ H.modify_ _ {telemetryEnabled=false}
       E.attempt (C.json "/api/host/telemetry" "PUT" (D.json {enabled:on})) \result -> case result of

@@ -70,15 +70,15 @@ startHost consent root port preparing = mask $ \restore -> do
  reporter <- newIORef Nothing
  args <- getArgs
  desktopPid <- lookupEnv "SAPIENS_DESKTOP_PID"
+ clock <- Clock.start
  let context = if "--desktop" `elem` args || desktopPid/=Nothing then Telemetry.Desktop else Telemetry.Headless
      startReporter = do
       current <- readIORef reporter
       case current of
        Just _ -> pure ()
-       Nothing -> Telemetry.openTelemetry context consent >>= writeIORef reporter . Just
+       Nothing -> Telemetry.openTelemetry clock context consent >>= writeIORef reporter . Just
      closeReporter = readIORef reporter >>= mapM_ Telemetry.closeTelemetry
- clock <- Clock.start
- browser <- newBrowserCrypto
+ browser <- newBrowserCrypto clock
  unless preparing startReporter
  (assigned,host) <- restore (openLocal clock gate reporter browser (not preparing) choice root port False) `onException` (closeReporter `finally` Clock.stop clock)
  let service = registryService (localRegistry host)
@@ -123,7 +123,7 @@ openLocal clock gate reporterRef browser startWorkers choice root requested mana
         running <- readMVar activated
         snd <$> openLocal clock gate reporterRef browser running selection path 0 True
    registry <- newRegistry service bridge child
-   onboarding <- if managed then pure Nothing else Just <$> O.openOnboarding (repositoryRoot service)
+   onboarding <- if managed then pure Nothing else Just <$> O.openOnboarding (repositoryRoot service) (serviceClock service)
    shutdown <- newEmptyMVar
    ready <- newEmptyMVar
    let settings = setServerName "Sapiens4" $ setPort port $ setHost "127.0.0.1" $ setGracefulCloseTimeout1 1000 $ setGracefulShutdownTimeout (Just 5) $ setInstallShutdownHandler (putMVar shutdown) $ setBeforeMainLoop (putMVar ready ()) defaultSettings
