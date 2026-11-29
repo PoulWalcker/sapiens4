@@ -79,7 +79,7 @@ def withDesktopConfig (use : FilePath → IO α) : IO α := do
         return some ()
       catch error =>
         if error.toString.contains "resource busy" || error.toString.contains "no such file or directory" then return none
-        throw error) 20000 100
+        throw error)
 
 def withWindow (executable : FilePath) (arguments : Array String)
     (env : Array (String × Option String)) (use : Desktop → IO α) : IO α := do
