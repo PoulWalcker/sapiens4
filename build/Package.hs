@@ -234,7 +234,7 @@ stage root destination = do
       blindly=if os=="mingw32" then "windows/blindly4.exe" else "release/blindly4"
       payload=nub (map assetFile allAssets++packaged++map (makeRelative root) (notices++prompts))
       packaged=
-       ["app/shell/AI-LOGOS-LICENSE.txt","corpora/providers.json","app/shell/bootstrap.html"
+       ["app/shell/AI-LOGOS-LICENSE.txt","corpora/providers.json","corpora/endpoints.json","app/shell/bootstrap.html"
        ,".build/web/setup.js",".build/web/preferences.js",".build/bin/sapiens4"++suffix,"submodules/blindly4/.build/"++blindly]
   forM_ payload $ \path -> copy (root</>path) (destination</>path)
   when (os=="mingw32") $ forM_ ["AppIcon.ico","AppIconDark.ico"] $ \icon -> copy (root</>"environments/windows"</>icon) (destination</>"environments/windows"</>icon)

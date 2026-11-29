@@ -170,7 +170,7 @@ def resumeRemoteWorkWhenBrowserReopens : IO Unit := withRelay fun relay admin =>
       let queued ← request relay "POST" box.path frame
         #["Content-Type: application/json", s!"Authorization: Bearer {box.deviceToken}"]
       IO.ofExcept <| requireThat "relay refused queued work" (queued.status == 200)
-      IO.sleep 600
+      Pulse.after 2
       let state ← authority.state
       IO.ofExcept <| requireThat "closed browser executed remote work" ((← IO.ofExcept <| state.getObjValAs? (Array Json) "turns").isEmpty)
       IO.ofExcept <| requireThat "closed browser replied to encrypted work" (← box.entries box.deviceToken).isEmpty

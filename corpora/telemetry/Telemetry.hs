@@ -41,6 +41,7 @@ import System.FilePath
 import System.Info (arch)
 import System.IO
 import System.IO.Error (isDoesNotExistError)
+import Endpoints (Endpoints(..), readEndpoints)
 import TelemetryWire
 import TelemetryDevice
 
@@ -154,7 +155,7 @@ openTelemetryUsing create clock runtime choice = do
  loaded <- try $ do
   path <- (</> "telemetry.json") <$> configDirectory
   value <- readSaved path
-  endpoint <- maybe "https://telemetry.sapiens4.ai" id <$> lookupEnv "SAPIENS_TELEMETRY_ORIGIN"
+  endpoint <- lookupEnv "SAPIENS_TELEMETRY_ORIGIN" >>= maybe (telemetryOrigin <$> readEndpoints) pure
   pure (path,value,endpoint)
  let (file,initial,loadedStatus,endpoint) = case loaded of
       Left (e::IOException) -> (Nothing,Saved False Nothing,Disabled (T.pack (displayException e)),Nothing)

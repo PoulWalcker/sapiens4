@@ -2,6 +2,7 @@
 module Registry where
 
 import Types
+import Endpoints (Endpoints(..), BuiltinRelay(..), readEndpoints)
 import Admission (admissionOpen)
 import qualified Telemetry
 import DataRoot
@@ -298,8 +299,9 @@ relayState :: Registry -> IO Value
 relayState registry = do
  saved <- readIORef (registrySaved registry)
  if has saved "relay_servers" then pure (get saved "relay_servers") else do
+  relays <- builtinRelays <$> readEndpoints
   let builtin identity name relay available = obj [("id",str identity),("name",str name),("address",str $ relay <> "/beta"),("available",Bool available),("archived",Bool False),("builtin",Bool True),("connection",obj [("format",str connectionFormat),("relay",str relay),("beta",Bool True)])]
-      initial = [builtin "sapiens-beta" "Sapiens4 beta" "https://remote-relay.sapiens4.ai" True, builtin "utana-beta" "Utana beta" "https://remote-relay.utana.group" False]
+      initial = [builtin (builtinId relay) (builtinName relay) (builtinOrigin relay) (builtinAvailable relay) | relay <- relays]
   let state = obj [("servers",arr initial),("selected",str "sapiens-beta"),("revision",num 1),("beta_accepted",Bool False)]
   writeIORef (registrySaved registry) (put "relay_servers" state saved)
   saveRegistry registry

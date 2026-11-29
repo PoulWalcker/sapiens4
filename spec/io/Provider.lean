@@ -1,4 +1,5 @@
 import pure.ProviderReply
+import pure.Pulse
 
 open Lean Spec
 
@@ -17,7 +18,7 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.removeFile (directory / "fail-next")
     IO.eprintln "Fixture provider unavailable"
     return 1
-  while ← (directory / "hold").pathExists do IO.sleep 50
+  while ← (directory / "hold").pathExists do Pulse.after 1
   let scriptPath := directory / ".." / "provider-decisions.json"
   let script ← if ← scriptPath.pathExists then IO.ofExcept <| Json.parse (← IO.FS.readFile scriptPath) else pure Json.null
   let reply ← IO.ofExcept <| providerReply prompt script

@@ -42,6 +42,7 @@ common host
   hs-source-dirs: migrations, corpora, corpora/state, corpora/work, corpora/work/schedule, corpora/host, corpora/telemetry, remote/relay, remote/control, remote/protocol, build, environments/update
   other-modules:
     Clock,
+    Endpoints,
     Command,
     Admission,
     Domain,
@@ -97,6 +98,7 @@ common host
     Service,
     Store,
     Clock,
+    Endpoints,
     Types,
     Voice,
     Workspace,
@@ -161,6 +163,7 @@ executable sapiens-macos
     HostUpdateProtocol,
     DesktopStorage,
     Clock,
+    Endpoints,
     Types,
     Application,
     Browser,
@@ -215,6 +218,7 @@ common windows-host
     LegacyReceipt,
     DesktopStorage,
     Clock,
+    Endpoints,
     Types,
     Browser,
     Host,
@@ -252,4 +256,4 @@ executable sapiens-migration-fixture
   import: runtime
   hs-source-dirs: spec/migrations, migrations, corpora/state, environments/update
   main-is: Main.hs
-  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState, Clock
+  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState, Clock, Endpoints

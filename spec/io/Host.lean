@@ -1,4 +1,5 @@
 import pure.Privacy
+import pure.Pulse
 
 open Lean System
 namespace Spec
@@ -13,14 +14,12 @@ def repoRoot : IO FilePath := do
 def binary (root : FilePath) (name : String) : FilePath :=
   root / ".build" / "bin" / (name ++ (if Platform.isWindows then ".exe" else ""))
 
-def untilSome (description : String) (observe : IO (Option α)) (timeoutMs := 20000)
-    (pollMs : UInt32 := 75) : IO α := do
-  let deadline := (← IO.monoMsNow) + timeoutMs
-  repeat
+def untilSome (description : String) (observe : IO (Option α)) (limit : Nat := 40) : IO α := do
+  for _ in [:limit] do
     if let some value ← observe then return value
-    if (← IO.monoMsNow) ≥ deadline then throw <| IO.userError s!"Timed out waiting for {description}"
-    IO.sleep pollMs
-  throw <| IO.userError description
+    Pulse.after 1
+  if let some value ← observe then return value
+  throw <| IO.userError s!"Timed out waiting for {description}"
 
 structure Host where
   url : String

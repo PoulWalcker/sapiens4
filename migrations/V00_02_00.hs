@@ -1,5 +1,6 @@
 module V00_02_00 where
 import MigrationVersion (AppVersion(..))
+import Endpoints (Endpoints(..), BuiltinRelay(..), readEndpoints)
 import qualified Append4 as A
 import Control.Exception
 import Control.Monad
@@ -189,6 +190,7 @@ normalizeRelays :: FilePath -> A.Store -> IO ()
 normalizeRelays root store = do
  saved <- maybe (object []) id <$> A.getValue store "local/registry"
  when (field "relay_servers" saved==Null) $ do
+  relays <- builtinRelays <$> readEndpoints
   let builtin ident name url = object
        [ "id" .= (ident::T.Text)
        , "name" .= (name::T.Text)
@@ -197,7 +199,7 @@ normalizeRelays root store = do
        , "archived" .= False
        , "builtin" .= True
        , "connection" .= object ["format" .= ("sapiens-relay-connection-v1"::T.Text),"relay" .= (url::T.Text),"beta" .= True] ]
-      initial=[builtin "sapiens-beta" "Sapiens4 beta" "https://remote-relay.sapiens4.ai",builtin "utana-beta" "Utana beta" "https://remote-relay.utana.group"]
+      initial=[builtin (builtinId relay) (builtinName relay) (builtinOrigin relay) | relay <- relays]
       locals=case fromJSON (field "locals" saved) of Success xs -> xs; Error _ -> []
       folders="":map (("corporas" </>) . T.unpack) locals
   (servers,selected) <- foldM (\(servers,selected) folder -> do

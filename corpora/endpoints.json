@@ -1,0 +1,7 @@
+{
+  "telemetry": "https://telemetry.sapiens4.ai",
+  "relays": [
+    {"id": "sapiens-beta", "name": "Sapiens4 beta", "origin": "https://remote-relay.sapiens4.ai", "available": true},
+    {"id": "utana-beta", "name": "Utana beta", "origin": "https://remote-relay.utana.group", "available": false}
+  ]
+}
