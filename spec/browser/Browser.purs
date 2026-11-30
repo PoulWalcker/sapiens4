@@ -373,4 +373,4 @@ main = do
             let reply = case result of
                   Right value -> D.json {id,value}
                   Left failure -> D.json {id,error:E.message failure}
-            Setup.set "#spec-result" "value" $ D.text $ D.encode reply
+            Setup.set "#spec-result" (Setup.Property "value") $ D.text $ D.encode reply
