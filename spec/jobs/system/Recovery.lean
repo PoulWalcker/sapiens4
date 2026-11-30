@@ -34,8 +34,9 @@ def rejectConcurrentStorageOwner : IO Unit :=
     IO.ofExcept <| requireThat "a second host failed to respect the data-directory lock"
       (contender.exitCode != 0 && contender.stderr.contains "Another Sapiens4 server")
     let after ← host.state
-    IO.ofExcept <| requireThat "contending host changed the population"
-      (before.getObjValD "agents" == after.getObjValD "agents")
+    let agentsBefore ← IO.ofExcept <| before.getObjVal? "agents"
+    let agentsAfter ← IO.ofExcept <| after.getObjVal? "agents"
+    IO.ofExcept <| requireThat "contending host changed the population" (agentsBefore == agentsAfter)
     discard <| host.completedMessage (← host.chief) "The original host still works"
 
 def releaseExclusiveComputerAccessOnCancellation : IO Unit :=

@@ -67,7 +67,7 @@ def withBrowserFixture (host : Host) (use : Desktop → CryptoWindow → IO α) 
           | .ok response =>
             if response.getObjValD "id" != toJson id then return none
             if response.getObjValD "error" != Json.null then throw <| IO.userError response.compress
-            return some (response.getObjValD "value")
+            return some (← IO.ofExcept <| response.getObjVal? "value")
           | .error _ => return none
       use desktop call
 
