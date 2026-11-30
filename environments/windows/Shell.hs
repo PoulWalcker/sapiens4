@@ -24,6 +24,7 @@ import System.Directory (canonicalizePath, doesFileExist, doesDirectoryExist)
 import Foreign hiding (void)
 import Numeric
 import Browser
+import Endpoints (Endpoints(..), readEndpointsAt)
 import Host
 import qualified Update as Update
 import UpdatePlatform (showUpdateError)
@@ -217,7 +218,10 @@ desktopSession memory probe args host configRoot = do
           pure 0
         0x02 -> quitMessage 0 >> pure 0
         0x0111 -> case wparam .&. 0xffff of
-          101 -> void (createProcess (proc "rundll32.exe" ["url.dll,FileProtocolHandler", "https://go.microsoft.com/fwlink/p/?LinkId=2124703"])) >> pure 0
+          101 -> do
+            installer <- webView2Installer <$> readEndpointsAt (runtimeDirectory host)
+            void (createProcess (proc "rundll32.exe" ["url.dll,FileProtocolHandler", installer]))
+            pure 0
           103 -> void (sendMessage hwnd 0x10 0 0) >> pure 0
           _ -> defaultProc hwnd message wparam lparam
         0x802A -> runPending >> pure 0

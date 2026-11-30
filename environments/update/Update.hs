@@ -28,6 +28,7 @@ import System.FilePath
 import System.IO
 import qualified Clock
 import UpdateState
+import Endpoints (Endpoints(..), readEndpointsAt)
 import UpdatePlatform
 import UpdateBackup
 import Installation
@@ -214,20 +215,18 @@ installedVersion root version =
 discoverRelease :: Manager -> FilePath -> Version -> IO Release
 discoverRelease manager root owner = do
  installedRelease <- installedVersion root owner
- request <- parseRequest ("https://api.github.com/repos/" ++ releaseRepository ++ "/releases/latest")
+ endpoints <- readEndpointsAt (versionRuntime root owner)
+ request <- parseRequest (releaseFeed endpoints)
  body <- responseBody <$> httpLbs request {requestHeaders=[("User-Agent","Sapiens4-Updater"),("Accept","application/vnd.github+json")]} manager
  feed <- either fail pure (eitherDecode body)
- either throwIO pure (selectRelease installedRelease payloadName feed)
+ either throwIO pure (selectRelease endpoints installedRelease payloadName feed)
 
-releaseRepository :: String
-releaseRepository = "aleski-green/sapiens4"
-
-selectRelease :: ReleaseVersion -> String -> ReleaseFeed -> Either ReleaseError Release
-selectRelease installedRelease platformPayload (ReleaseFeed tag assets) = do
+selectRelease :: Endpoints -> ReleaseVersion -> String -> ReleaseFeed -> Either ReleaseError Release
+selectRelease endpoints installedRelease platformPayload (ReleaseFeed tag assets) = do
  available <- parseReleaseVersion tag
  unless (available > installedRelease) (Left AlreadyUpToDate)
  asset <- maybe (Left MissingPlatformPayload) Right (find ((== platformPayload) . assetName) assets)
- let expectedURL = "https://github.com/" ++ releaseRepository ++ "/releases/download/" ++ T.unpack tag ++ "/" ++ platformPayload
+ let expectedURL = releaseDownloads endpoints ++ "/" ++ T.unpack tag ++ "/" ++ platformPayload
  unless (assetURL asset == expectedURL) (Left UnexpectedDownloadOrigin)
  case assetDigest asset >>= stripPrefix "sha256:" >>= parseSha256 of
   Just digest -> Right (Release available expectedURL digest)

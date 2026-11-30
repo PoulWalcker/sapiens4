@@ -1,5 +1,10 @@
 {
   "telemetry": "https://telemetry.sapiens4.ai",
+  "releases": {
+    "latest": "https://api.github.com/repos/aleski-green/sapiens4/releases/latest",
+    "downloads": "https://github.com/aleski-green/sapiens4/releases/download"
+  },
+  "webview2": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
   "relays": [
     {"id": "sapiens-beta", "name": "Sapiens4 beta", "origin": "https://remote-relay.sapiens4.ai", "available": true},
     {"id": "utana-beta", "name": "Utana beta", "origin": "https://remote-relay.utana.group", "available": false}

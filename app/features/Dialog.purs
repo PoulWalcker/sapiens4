@@ -254,11 +254,12 @@ modelSettingsStatus m draft =
       Nothing -> false
     invalid = (if F.modelChoiceValid draft draft.defaults then [] else ["Default"]) <>
       map (\id -> (M.agent m id).name) (O.keys $ O.filter (not <<< F.modelChoiceValid draft) draft.overrides)
-  in
-    if saving then "Saving model settings…"
-    else if not (A.null invalid) then "Cannot save yet. Check model availability and effort for: " <> S.joinWith "; " invalid <> "."
-    else if F.modelDraftChanged draft then "Unsaved changes"
-    else ""
+    status
+      | saving = "Saving model settings…"
+      | not (A.null invalid) = "Cannot save yet. Check model availability and effort for: " <> S.joinWith "; " invalid <> "."
+      | F.modelDraftChanged draft = "Unsaved changes"
+      | otherwise = ""
+  in status
 
 modelSettings :: M.Model -> F.ModelDraft -> V.Html
 modelSettings m draft = V.div "model-settings"

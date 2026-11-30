@@ -225,18 +225,24 @@ receive browser message candidate onPreferences onReady onUpdate = do
         body <- if valid then jsonObject raw else pure Nothing
         forM_ body $ \input -> do
           when (bool (field "workspaceReady" input) || candidate && bool (field "workspaceShellReady" input)) onReady
-          if field "clientPreferences" input /= Null then onPreferences (field "clientPreferences" input)
-          else if field "appUpdate" input /= Null then onUpdate (text (field "appUpdate" input))
-          else if bool (field "pickFile" input) then do
-            panel <- new "NSOpenPanel"
-            void (obj1 panel "setCanChooseDirectories:" (int 0)); void (obj1 panel "setAllowsMultipleSelection:" (int 1)); void (obj1 panel "setShowsHiddenFiles:" (int 1))
-            let directory = text (field "directory" input)
-            when (T.isPrefixOf "/" directory) $ fileURL directory >>= void . obj1 panel "setDirectoryURL:"
-            result <- long panel "runModal"
-            when (result == 1) $ obj0 panel "URLs" >>= objects >>= mapM_ (\u -> textProp u "path" >>= \p -> emit browser (object ["owner" .= text (field "owner" input),"file" .= p]))
-          else case field "unloadIdle" input of
-            request@(Object _) -> unloadIdle browser request
-            _ -> sync browser input
+          let pickFiles = do
+                panel <- new "NSOpenPanel"
+                void (obj1 panel "setCanChooseDirectories:" (int 0))
+                void (obj1 panel "setAllowsMultipleSelection:" (int 1))
+                void (obj1 panel "setShowsHiddenFiles:" (int 1))
+                let directory = text (field "directory" input)
+                when (T.isPrefixOf "/" directory) $ fileURL directory >>= void . obj1 panel "setDirectoryURL:"
+                result <- long panel "runModal"
+                let picked p = emit browser (object ["owner" .= text (field "owner" input),"file" .= p])
+                when (result == 1) $ obj0 panel "URLs" >>= objects >>= mapM_ (\u -> textProp u "path" >>= picked)
+              dispatch
+                | field "clientPreferences" input /= Null = onPreferences (field "clientPreferences" input)
+                | field "appUpdate" input /= Null = onUpdate (text (field "appUpdate" input))
+                | bool (field "pickFile" input) = pickFiles
+                | otherwise = case field "unloadIdle" input of
+                    request@(Object _) -> unloadIdle browser request
+                    _ -> sync browser input
+          dispatch
 
 sameOrigin left right = and <$> mapM (\property -> (==) <$> textProp left property <*> textProp right property) ["scheme","host"] >>= \same -> do
     lp <- obj0 left "port" >>= \o -> long o "integerValue"; rp <- obj0 right "port" >>= \o -> long o "integerValue"

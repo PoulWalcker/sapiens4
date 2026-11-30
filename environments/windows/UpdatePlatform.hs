@@ -40,6 +40,9 @@ payloadName = "Sapiens-Payload-" ++ platform ++ ".exe"
  platform = case arch of
   "aarch64" -> "win-arm64"
   _ -> "win-x64"
+versionRuntime :: FilePath -> Version -> FilePath
+versionRuntime root version = versionPath root version </> "runtime"
+
 versionExecutable :: FilePath -> Version -> FilePath
 versionExecutable root version = versionPath root version </> "Sapiens4.exe"
 starterDirectory :: IO FilePath

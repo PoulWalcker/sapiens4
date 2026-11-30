@@ -53,6 +53,9 @@ profileExclusions :: [FilePath]
 profileExclusions = []
 payloadName :: String
 payloadName = "Sapiens-Payload-mac-arm64.dmg"
+versionRuntime :: FilePath -> Version -> FilePath
+versionRuntime root version = versionPath root version </> "Sapiens4.app/Contents/Resources/runtime"
+
 versionExecutable :: FilePath -> Version -> FilePath
 versionExecutable root version = versionPath root version </> "Sapiens4.app/Contents/MacOS/Sapiens4"
 starterDirectory :: IO FilePath
