@@ -134,7 +134,8 @@ updateAndRestart handoff directories = do
   handoffStarted <- newIORef False
   result <- try $ do
    unmask (requestUpdate (handoffClock handoff) root owner next)
-   withCandidate (handoffClock handoff) (versionExecutable root owner) ["--update-coordinate",versionName next,dataRoot directories,configRoot directories] [] $ \coordinator -> do
+   let coordinate = ["--update-coordinate",versionName next,dataRoot directories,configRoot directories]
+   withCandidate (handoffClock handoff) (versionExecutable root owner) coordinate [] $ \coordinator -> do
     let quiet = requireIdle Quiesce "Sapiens could not pause safely. Update cancelled."
     (do
       unmask $ do
@@ -351,7 +352,8 @@ coordinateWith clock intent = do
  acquire root = case intent of
   StartStaged {} -> acquireLease (leasePath root) True
   RecoverOrLaunch -> acquireLease (leasePath root) True `catch` \(problem::IOException) ->
-   fail ("Recovery is deferred until Sapiens releases the installation lease. Close Sapiens and relaunch from its installed shortcut. " ++ displayException problem)
+   fail ("Recovery is deferred until Sapiens releases the installation lease. "
+    ++ "Close Sapiens and relaunch from its installed shortcut. " ++ displayException problem)
 
 afterCandidateFailure :: Version -> SomeException -> UpdateState -> Either SomeException Dispatch
 afterCandidateFailure next problem state = case state of
@@ -361,7 +363,8 @@ afterCandidateFailure next problem state = case state of
  Pending _ | Just (_::CandidateNotJoined) <- fromException problem -> Left problem
  Pending _ -> Right Recover
  where
- committedError = "The update was committed, but activation failed. Quit Sapiens, then open it from the installed shortcut to start the selected version. " ++ displayException problem
+ committedError = "The update was committed, but activation failed. "
+  ++ "Quit Sapiens, then open it from the installed shortcut to start the selected version. " ++ displayException problem
 
 commitSelection :: PendingUpdate -> UpdateState -> Maybe Selection
 commitSelection expected observed = do
@@ -371,7 +374,8 @@ commitSelection expected observed = do
 
 runCandidate :: Clock.Clock -> FilePath -> PendingUpdate -> IO ()
 runCandidate clock root pending = mask $ \restore -> withCandidate clock (versionExecutable root (target pending)) []
- [("SAPIENS_UPDATE_ATTEMPT",attemptName (attempt pending)),("SAPIENS_DATA_DIR",dataRoot (roots pending)),("SAPIENS_CONFIG_DIR",configRoot (roots pending))] $ \candidate -> do
+ [ ("SAPIENS_UPDATE_ATTEMPT",attemptName (attempt pending)),("SAPIENS_DATA_DIR",dataRoot (roots pending))
+ , ("SAPIENS_CONFIG_DIR",configRoot (roots pending)) ] $ \candidate -> do
   (do
    restore (await readyPulses candidate CandidateReady)
    alive <- candidateAlive candidate

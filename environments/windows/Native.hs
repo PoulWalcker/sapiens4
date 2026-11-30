@@ -201,7 +201,8 @@ webViewRuntimeAvailable = bracket webViewLoader (void . freeLibrary) $ \loader -
     result <- availableBrowserVersion entry nullPtr version
     value <- peek version
     versionText <- if value==nullPtr then pure "" else readWide value `finally` coFree value
-    pure (result >= 0 && not (null versionText) && all (\c -> c `elem` ['0'..'9'] || c=='.') versionText)
+    let versionCharacter c = c `elem` ['0'..'9'] || c=='.'
+    pure (result >= 0 && not (null versionText) && all versionCharacter versionText)
 
 newView :: Arena -> Window -> String -> (Either String View -> IO ()) -> IO ()
 newView = newViewWhile (pure True)
@@ -238,7 +239,10 @@ newViewWhile active arena parent profile done = do
       modifyIORef' entries (ArenaEntry ((||) <$> ((== nullPtr) <$> readIORef pendingChild) <*> (not <$> active)) discardChild :)
       ready <- completion arena "{6C4819F3-C9B7-4260-8127-C9F5BDE7F68C}" $ \code ctrl -> do
         valid <- active
-        if not valid then (when (ctrl /= nullPtr) $ call0 ctrl 24) `finally` discardChild else if code < 0 || ctrl == nullPtr then discardChild >> done (Left $ "Cannot create browser view: " ++ show code) else do
+        let failedView = code < 0 || ctrl == nullPtr
+        if not valid then (when (ctrl /= nullPtr) $ call0 ctrl 24) `finally` discardChild
+        else if failedView then discardChild >> done (Left $ "Cannot create browser view: " ++ show code)
+        else do
           addRef ctrl
           web <- getValue ctrl 25 `onException` (release ctrl >> discardChild)
           writeIORef pendingChild nullPtr

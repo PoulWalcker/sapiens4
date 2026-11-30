@@ -15,7 +15,9 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.IO as TIO
 import qualified Data.UUID.V4 as UUID
-import DataRoot (StorageChoice(..), saveDataDirectory, storageError, storageMessage, startupMessage, openingStorage, openedStorage, startupErrorPrefix, configDirectory, containedPath)
+import DataRoot
+ ( StorageChoice(..), saveDataDirectory, storageError, storageMessage, startupMessage, openingStorage, openedStorage
+ , startupErrorPrefix, configDirectory, containedPath )
 import Data.List (stripPrefix)
 import Data.Int (Int64)
 import Data.Time.Clock.POSIX (getPOSIXTime)
@@ -109,7 +111,8 @@ awaitServerAddress clock output = await False
  where
  await opening = do
   let next = hIsEOF output >>= \ended -> if ended then storageError startupMessage else hGetLine output
-  line <- if opening then next else Clock.within clock serverReadyPulses next >>= maybe (storageError "The application server did not become ready within 35 seconds.") pure
+  let notReady = storageError "The application server did not become ready within 35 seconds."
+  line <- if opening then next else Clock.within clock serverReadyPulses next >>= maybe notReady pure
   case stripPrefix startupErrorPrefix line of
    Just encoded -> storageError (either (\problem -> startupMessage ++ " " ++ problem) id (eitherDecodeStrict $ TE.encodeUtf8 $ T.pack encoded))
    Nothing | line==openingStorage -> await True

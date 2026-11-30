@@ -1,4 +1,6 @@
-module Installation (withInstalledVersion, installation, writeUpdateState, reserveDataRoot, withConfigAccess, claimConfigRoot, checkCandidateData, leasePath, preparingUpdate, starter) where
+module Installation
+ ( withInstalledVersion, installation, writeUpdateState, reserveDataRoot, withConfigAccess, claimConfigRoot
+ , checkCandidateData, leasePath, preparingUpdate, starter ) where
 
 import Control.Exception (IOException, catch)
 import Control.Monad

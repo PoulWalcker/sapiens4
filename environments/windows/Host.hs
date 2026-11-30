@@ -101,7 +101,9 @@ startHost choice host = do
   configRoot <- configDirectory
   createDirectoryIfMissing True configRoot
   pid <- processId
-  let overrides = [("SAPIENS_STORAGE_MODE",storageMode choice),("SAPIENS_DESKTOP_PID", show pid),("SAPIENS_REPOSITORY",runtimeDirectory host),("SAPIENS_CONFIG_DIR",configRoot),("SAPIENS_DATA_DIR",dataDirectory host)]
+  let overrides =
+       [ ("SAPIENS_STORAGE_MODE",storageMode choice),("SAPIENS_DESKTOP_PID", show pid),("SAPIENS_REPOSITORY",runtimeDirectory host)
+       , ("SAPIENS_CONFIG_DIR",configRoot),("SAPIENS_DATA_DIR",dataDirectory host) ]
   let command = (proc binary (["--port", "0", "--data-dir", dataDirectory host, "--desktop"] ++ telemetryArguments))
         { cwd = Just (runtimeDirectory host), std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe
         , env = Just (hostEnvironment overrides environment)
@@ -210,7 +212,8 @@ newtype HostStopUnconfirmed = HostStopUnconfirmed IOException deriving Show
 
 instance Exception HostStopUnconfirmed where
  displayException (HostStopUnconfirmed problem) =
-  "The application server could not be confirmed stopped. Close Sapiens and reopen it from the installed shortcut before using the Workspace. " ++ displayException problem
+  "The application server could not be confirmed stopped. "
+   ++ "Close Sapiens and reopen it from the installed shortcut before using the Workspace. " ++ displayException problem
 
 stopQuietHost :: Host -> IO ()
 stopQuietHost host = mask_ $ do
