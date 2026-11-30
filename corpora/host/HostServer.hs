@@ -4,8 +4,8 @@ import qualified Clock
 import Types
 import Admission
 import qualified Telemetry
+import qualified TelemetryWire
 import System.Environment (getArgs)
-import qualified Data.Aeson.KeyMap as KM
 import DataRoot
 import UpdateState (assertDataAvailable)
 import System.Environment (lookupEnv)
@@ -14,6 +14,7 @@ import Assets
 import HTTP
 import Bridge
 import BrowserCrypto
+import HeadlessBrowser (startHeadlessBrowser)
 import Registry
 import qualified Onboarding as O
 import Voice (startTranscriber)
@@ -26,7 +27,7 @@ import Control.Monad
 import qualified Data.ByteString as B
 import Data.IORef
 import qualified Data.Map.Strict as M
-import Data.Aeson (encode,Value(..))
+import Data.Aeson (encode,toJSON,Value(..))
 import System.Directory (getModificationTime)
 import Network.Wai.Handler.WebSockets (websocketsOr, isWebSocketsReq)
 import qualified Network.WebSockets as WS
@@ -81,11 +82,16 @@ startHost consent root port preparing = mask $ \restore -> do
  browser <- newBrowserCrypto clock
  unless preparing startReporter
  (assigned,host) <- restore (openLocal clock gate reporter browser (not preparing) choice root port False) `onException` (closeReporter `finally` Clock.stop clock)
+ headless <- newMVar Nothing
  let service = registryService (localRegistry host)
+     startBrowser = when (context==Telemetry.Headless) $ modifyMVar_ headless $
+      maybe (Just <$> startHeadlessBrowser browser assigned) (pure . Just)
+     stopBrowser = modifyMVar_ headless (\running -> sequence_ running >> pure Nothing)
      activate = do
       assertDataAvailable (serviceRoot service)
       startReporter
       openedHosts host >>= mapM_ startLocal
+      startBrowser
       openAdmission gate
      prepare = do
       closeAdmission gate
@@ -101,7 +107,15 @@ startHost consent root port preparing = mask $ \restore -> do
       occupied <- busyHosts
       when occupied (openAdmission gate)
       pure (not occupied)
- pure (Host assigned service (stopLocal host `finally` (closeReporter `finally` Clock.stop clock)) activate busyHosts (quiesce `onException` openAdmission gate) (openAdmission gate) prepare)
+ unless preparing startBrowser `onException` stopLocal host
+ let stop = stopBrowser `finally` (stopLocal host `finally` (closeReporter `finally` Clock.stop clock))
+ pure (Host assigned service stop activate busyHosts (quiesce `onException` openAdmission gate) (openAdmission gate) prepare)
+
+holdOpen :: WS.ServerApp
+holdOpen pending = do
+ conn <- WS.acceptRequest pending
+ WS.withPingThread conn 25 (pure ()) (forever (void (WS.receiveDataMessage conn)))
+  `catch` \(_::WS.ConnectionException) -> pure ()
 
 openLocal :: Clock.Clock -> Admission -> IORef (Maybe Telemetry.Telemetry) -> BrowserCrypto -> Bool -> StorageChoice -> FilePath -> Int -> Bool -> IO (Int,LocalHost)
 openLocal clock gate reporterRef browser startWorkers choice root requested managed = do
@@ -136,10 +150,14 @@ openLocal clock gate reporterRef browser startWorkers choice root requested mana
         Service.startService service
         unless managed $ do
          reporter <- readIORef (serviceTelemetry service)
-         forM_ reporter $ \telemetry -> Telemetry.emit telemetry Telemetry.AppStarted Nothing KM.empty
-         when (choice==StartNew) (emitTelemetry service Telemetry.CorporaCreated KM.empty)
-         task <- Clock.subscribe clock $ \tick -> when (tick `mod` 120==0) $
-          forM_ reporter $ \telemetry -> Telemetry.emit telemetry Telemetry.PulseId Nothing KM.empty
+         forM_ reporter $ \telemetry -> Telemetry.emit telemetry Telemetry.AppStarted
+         when (choice==StartNew) (emitTelemetry service Telemetry.CorporaCreated)
+         let ticksPerMinute = 120
+             heartbeatTicks = ticksPerMinute * round (Telemetry.heartbeatInterval / 60)
+         task <- Clock.subscribe clock $ \tick -> when (tick `mod` ticksPerMinute==0) $
+          forM_ reporter $ \telemetry -> do
+           when (tick `mod` heartbeatTicks==0) (Telemetry.emit telemetry Telemetry.PulseId)
+           Telemetry.requestFlush telemetry
          modifyMVar_ heartbeat (const (pure (Just task)))
         startBridge bridge
         startTranscriber service >>= \stopVoice -> modifyMVar_ transcriber (const (pure stopVoice))
@@ -170,6 +188,14 @@ localRequest port write headers = do
 
 application :: Service -> Bridge -> Maybe Registry -> Maybe O.Onboarding -> Int -> Application
 application service bridge registry onboarding port req respond
+ | ["api","host","alive"] <- pathInfo req = do
+    result <- try $ do
+     validated (localRequest port False (requestHeaders req))
+     require (isWebSocketsReq req && lookup hOrigin (requestHeaders req) /= Nothing) 403 "Same-origin host window required"
+    case result of
+     Left (APIError code message) -> respond (jsonResponse code (obj [("error",str message)]))
+     Right () -> websocketsOr WS.defaultConnectionOptions holdOpen
+      (\_ send -> send (jsonResponse 400 (obj [("error",str "WebSocket required")]))) req respond
  | ["api","host","crypto"] <- pathInfo req = do
     result <- try $ do
      validated (localRequest port False (requestHeaders req))
@@ -239,18 +265,18 @@ httpApplication service bridge registry onboarding port req respond = respond =<
    ("GET",["","api","host","computer"]) -> maybe (failure 404 "Local setup unavailable") (fmap (jsonResponse 200) . O.computerView) onboarding
    ("GET",["","api","host","telemetry"]) -> do
     reporter <- readIORef (serviceTelemetry service)
-    jsonResponse 200 <$> maybe (pure (obj [("enabled",Bool False),("available",Bool False)])) Telemetry.consentView reporter
+    jsonResponse 200 <$> maybe (pure (obj [("enabled",Bool False),("available",Bool False)])) (fmap toJSON . Telemetry.consentView) reporter
    ("PUT",["","api","host","telemetry"]) -> do
     reporter <- readIORef (serviceTelemetry service) >>= maybe (failure 503 "Telemetry configuration unavailable") pure
     on <- case get data_ "enabled" of Bool value -> pure value; _ -> failure 400 "Expected enabled boolean"
     saved <- Telemetry.setConsent reporter on
     either (failure 500) pure saved
-    jsonResponse 200 <$> Telemetry.consentView reporter
+    jsonResponse 200 . toJSON <$> Telemetry.consentView reporter
    ("POST",["","api","host","telemetry","heartbeat"]) -> do
     reporter <- readIORef (serviceTelemetry service)
     forM_ reporter $ \telemetry -> do
-     context <- Telemetry.localClientContext telemetry data_
-     Telemetry.uiHeartbeat telemetry Nothing context data_
+     context <- Telemetry.localClientContext telemetry (TelemetryWire.parseClientContext data_)
+     mapM_ (Telemetry.emit telemetry . Telemetry.UIHeartbeat) (TelemetryWire.parseHeartbeat Nothing context data_)
     pure (jsonResponse 202 empty)
    ("POST",["","api","host","computer"]) -> maybe (failure 404 "Local setup unavailable") (fmap (jsonResponse 200) . flip O.computerAction data_) onboarding
    ("GET",["","api","host","onboarding"]) -> maybe (failure 404 "Local setup unavailable") (fmap (jsonResponse 200) . O.onboardingView) onboarding

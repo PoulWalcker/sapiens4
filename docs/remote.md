@@ -13,6 +13,8 @@ from the browser menu and open it from the Home Screen before pairing.
    the host. Pairing is the remote sign-in; it grants corpora admin access.
 
 Keep a host app window open for remote control. Each corpora supports one approved remote device.
+Headless Sapiens4 opens Chrome, Chromium or Edge in headless mode instead of a window. Set
+`SAPIENS_HEADLESS_BROWSER` to the browser path, or to `off` to disable it.
 Invitations expire after three days. Keep invitations private. Use **Revoke access**
 to disconnect a device. Clearing browser storage requires pairing again.
 **Switch & revoke all** disconnects paired devices when changing relays.

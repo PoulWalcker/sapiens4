@@ -16,7 +16,6 @@ import Control.Concurrent.Async (Async, async, cancel, poll)
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
-import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef
 import Data.List (find, nub)
@@ -123,12 +122,6 @@ registryRoute registry identity method path input = do
    selected <- local registry identity
    pure (LocalTarget (registryService selected) (registryBridge selected))
  require ("/api/" `T.isPrefixOf` path && not ("/api/host" `T.isPrefixOf` path) && not (T.any (=='%') $ T.takeWhile (/='?') path) && not (".." `T.isInfixOf` path) && not (T.any (=='\\') path)) 400 "Invalid corpora API path"
- prepared <- forM input $ \value -> case (target,method,T.splitOn "/" (T.takeWhile (/='?') path)) of
-  (LocalTarget _ _,"POST",["","api","agents",_,"messages"]) -> do
-   reporter <- readIORef (serviceTelemetry (registryService registry))
-   context <- maybe (pure Nothing) (\telemetry -> Telemetry.localClientContext telemetry (get value "client_context")) reporter
-   pure (put "client_context" (toJSON context) value)
-  _ -> pure value
  if "/api/remote" `T.isPrefixOf` path then case target of
   RemoteTarget _ -> failure 403 "Pairing approval is available on the host only"
   LocalTarget _ bridge -> do
@@ -137,9 +130,9 @@ registryRoute registry identity method path input = do
     else failure 404 "Not found"
    pure (200,encode value,"application/json")
  else case target of
-  LocalTarget service _ -> Service.dispatch Telemetry.Direct service (Service.Route method path) prepared
+  LocalTarget service _ -> Service.dispatch Telemetry.Direct service (Service.Route method path) input
   RemoteTarget client -> do
-   result@(status,body,_) <- clientRequest client method path prepared
+   result@(status,body,_) <- clientRequest client method path input
    registryLock registry $ do
     saved <- readIORef (registrySaved registry)
     clients <- readIORef (registryClients registry)
@@ -194,7 +187,7 @@ registryCreate registry input = do
    saveValue (registryService registry) "local/registry" updated
    writeIORef (registrySaved registry) updated
    modifyIORef' (registryLocals registry) (M.insert identity child)
-  emitTelemetry service Telemetry.CorporaCreated KM.empty
+  emitTelemetry service Telemetry.CorporaCreated
   pure $ put "location" (str "Local") metadata
 
 data Pairing = Pairing Text Text PairingProgress
@@ -227,7 +220,9 @@ canApprovePairing closed pending = not closed && maybe False (not . pairCancelle
 beginPair :: Registry -> Value -> IO Value
 beginPair registry input = do
  reporter <- readIORef (serviceTelemetry (registryService registry))
- client <- invitation (bridgeCrypto (registryBridge registry)) input >>= \value -> pure value {clientTelemetry=reporter}
+ let bridge = registryBridge registry
+ invited <- invitation (bridgeCrypto bridge) (hostKeys bridge) input
+ let client = invited {clientTelemetry=reporter}
  identity <- newId
  config <- readMVar (clientConfig client)
  code <- confirmationCode (get input "desktop") (get config "public") (at input "room")

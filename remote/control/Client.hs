@@ -2,8 +2,10 @@ module Client where
 
 import Types
 import qualified Telemetry
+import qualified TelemetryWire
 import Crypto
 import BrowserCrypto
+import HostKeys (HostKeys(..))
 import Transport
 import Control.Concurrent.MVar
 import Control.Concurrent.Async (AsyncCancelled)
@@ -44,13 +46,13 @@ exchange c payload duration = withMVar (clientGuard c) $ \_ -> do
  hostname <- maybe "" T.pack <$> lookupEnv "HOSTNAME"
  outgoing <- case (at payload "method",T.splitOn "/" (T.takeWhile (/='?') (at payload "path"))) of
   ("POST",["","api","agents",_,"messages"]) -> do
-   source <- maybe (pure Nothing) (\reporter -> Telemetry.localClientContext reporter (get (get payload "data") "client_context")) (clientTelemetry c)
-   pure (put "data" (put "client_context" (toJSON source) (get payload "data")) payload)
+   source <- maybe (pure Nothing) (\reporter -> Telemetry.localClientContext reporter (TelemetryWire.parseClientContext (get (get payload "data") "client_context"))) (clientTelemetry c)
+   pure (put "data" (put "client_context" (TelemetryWire.clientContextValue source) (get payload "data")) payload)
   _ -> pure payload
  let pairing = payloadKind payload==PairKind
  context <- if pairing then maybe (pure Nothing) Telemetry.nativeClientContext (clientTelemetry c) else pure Nothing
  let body = merge (obj ([("id",str ident),("expires",toJSON (time+duration)),("corpora_id",get (get config "corpora") "id"),("connection_id",str connection),
-             ("device_info",obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")])] ++ [("telemetry_context",toJSON context) | pairing])) outgoing
+             ("device_info",obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")])] ++ [("telemetry_context",TelemetryWire.clientContextValue context) | pairing])) outgoing
  frame <- pack (clientCrypto c) (get config "private") (get config "desktop") (at config "room") PhoneToDesktop body
  let transport action = action `catch` \(APIError _ message) -> ioError (userError $ T.unpack message)
      unreachable (errorValue::SomeException) = case fromException errorValue :: Maybe SomeAsyncException of
@@ -116,12 +118,15 @@ validateInvitation time value = do
  void (decodeBase64 (get value "desktop") (Just 32))
  pure relay
 
-invitation :: BrowserCrypto -> Value -> IO Client
-invitation browser value = do
+invitation :: BrowserCrypto -> IO HostKeys -> Value -> IO Client
+invitation browser loadKeys value = do
  time <- seconds
  relay <- validated (validateInvitation time value)
- (private,public) <- keypair browser
- newClient browser (obj [("relay",str relay),("room",get value "room"),("token",get value "token"),("desktop",get value "desktop"),("private",str private),("public",str public)])
+ requireBrowser browser
+ owned <- loadKeys
+ newClient browser (obj
+  [("relay",str relay),("room",get value "room"),("token",get value "token"),("desktop",get value "desktop")
+  ,("private",str (hostPrivate owned)),("public",str (hostPublic owned))])
 pairClient :: Client -> Value -> IO Value
 pairClient c value = do
  time <- seconds

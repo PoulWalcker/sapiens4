@@ -2,9 +2,13 @@ module Bridge where
 
 import Types
 import qualified Telemetry
+import qualified TelemetryWire
 import qualified Service as Service
 import Crypto
 import BrowserCrypto
+import Environment (EnvironmentId(..), EnvironmentRecord(..), deviceKey, readNativeDevice)
+import HostKeys
+import Population (adoptEnvironment)
 import LegacyReceipt (Receipt(..), matchesLegacyReceipt)
 import Setup
 import Transport
@@ -22,7 +26,10 @@ import qualified Data.Text as T
 import Data.Text (Text)
 
 
-data Bridge = Bridge { bridgeCrypto :: BrowserCrypto, bridgeService :: Service, bridgeConfig :: MVar Value, bridgeError :: IORef Text, bridgeContact :: IORef Value, bridgeConnections :: IORef (S.Set Text), bridgeThread :: MVar (Maybe (Async ())) }
+data Bridge = Bridge
+ { bridgeCrypto :: BrowserCrypto, bridgeService :: Service, bridgeConfig :: MVar Value
+ , bridgeError :: IORef Text, bridgeContact :: IORef Value, bridgeConnections :: IORef (S.Set Text)
+ , bridgeThread :: MVar (Maybe (Async ())), bridgeKeyring :: MVar (Maybe HostKeys) }
 saveRelay :: Bridge -> Value -> IO ()
 saveRelay b = saveValue (bridgeService b) "local/relay"
 expiry :: Value -> Double
@@ -32,6 +39,7 @@ newBridge :: BrowserCrypto -> Service -> IO Bridge
 newBridge browser service = do
  config <- newMVar Null
  b <- Bridge browser service config <$> newIORef "" <*> newIORef Null <*> newIORef S.empty <*> newMVar Nothing
+  <*> newMVar Nothing
  loaded <- try $ do
   saved <- loadValue service "local/device" Null
   if saved==Null then pure Null else do
@@ -52,7 +60,35 @@ newBridge browser service = do
 startBridge :: Bridge -> IO ()
 startBridge b = modifyMVar_ (bridgeThread b) $ \existing -> case existing of
  Just _ -> pure existing
- Nothing -> Just <$> async (runBridge b)
+ Nothing -> Just <$> async (concurrently_ (prepareHostKeys b) (runBridge b))
+
+prepareHostKeys :: Bridge -> IO ()
+prepareHostKeys b = do
+ awaitBrowser (bridgeCrypto b)
+ result <- try (hostKeys b)
+ case result of
+  Left (errorValue::SomeException) -> rethrowAsync errorValue
+  Right _ -> pure ()
+
+hostKeys :: Bridge -> IO HostKeys
+hostKeys b = modifyMVar (bridgeKeyring b) $ \cached -> case cached of
+ Just ready -> pure (cached,ready)
+ Nothing -> do
+  machine <- fmap deviceKey <$> readNativeDevice
+  saved <- loadValue (bridgeService b) hostKeysKey Null
+  pairing <- loadValue (bridgeService b) "local/device" Null
+  chosen <- case planHostKeys machine (readHostKeys saved) (readHostKeys pairing) of
+   KeepKeys existing -> pure existing
+   AdoptKeys existing -> keep existing
+   MakeKeys -> do
+    (private,public) <- keypair (bridgeCrypto b)
+    keep (HostKeys private public machine)
+  named <- fingerprint (String (hostPublic chosen))
+  adoptEnvironment (bridgeService b) (EnvironmentRecord (EnvironmentId named) machine)
+  pure (Just chosen,chosen)
+ where
+ keep stored = saveValue (bridgeService b) hostKeysKey stored >> pure stored
+
 saveConfig :: Bridge -> Value -> IO ()
 saveConfig b = saveValue (bridgeService b) "local/device"
 savedRelay :: Bridge -> IO Value
@@ -84,7 +120,8 @@ createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
  require (current==Null) 409 "Revoke the existing pairing before creating another"
  selected <- if boolean (get input "local") then localConnection (repositoryRoot (bridgeService b)) else if boolean (get input "saved") then savedRelay b else pure input
  connection <- validateConnection (put "format" (str connectionFormat) selected)
- (private,public) <- keypair (bridgeCrypto b)
+ requireBrowser (bridgeCrypto b)
+ HostKeys private public _ <- hostKeys b
  identity <- Service.corporaIdentity (bridgeService b)
  address <- publicId (at identity "id")
  let relay = at connection "relay"
@@ -117,7 +154,9 @@ pairingProof time proof config peer message = do
  check (at message "kind"=="pair" && expiry (get config "expires")>time && has message "secret" && proof) 400 "Invalid pairing proof"
  let pending = get config "pending"
  check (pending==Null || get pending "peer"==peer) 400 "Another phone is awaiting approval"
- pure (put "pending" (obj [("peer",peer),("id",get message "id"),("device_info",cleanDeviceInfo (get message "device_info")),("telemetry_context",toJSON (Telemetry.parseClientContext (get message "telemetry_context")))]) config)
+ let context = TelemetryWire.clientContextValue (TelemetryWire.parseClientContext (get message "telemetry_context"))
+ pure (put "pending" (obj [("peer",peer),("id",get message "id")
+  ,("device_info",cleanDeviceInfo (get message "device_info")),("telemetry_context",context)]) config)
 
 approvePairing :: Bridge -> Value -> IO Value
 approvePairing b input = modifyMVar (bridgeConfig b) $ \config -> do
@@ -129,7 +168,7 @@ approvePairing b input = modifyMVar (bridgeConfig b) $ \config -> do
  accept <- replyFrame b paired (approvalRequest approval) (obj [("paired",Bool True),("corpora",identity)])
  let updated = put "accept" accept paired
  saveConfig b updated
- emitTelemetry (bridgeService b) Telemetry.RemotePaired (Telemetry.clientContextFields (Telemetry.parseClientContext (get (get config "pending") "telemetry_context")))
+ emitTelemetry (bridgeService b) (\corpora -> Telemetry.RemotePaired corpora (TelemetryWire.parseClientContext (get (get config "pending") "telemetry_context")))
  pure (updated,obj [("approved",Bool True)])
 deleteRoom :: Value -> IO Bool
 deleteRoom config = (request (at config "relay") ("/api/rooms/"<>at config "room") (at config "token") "DELETE" Nothing >> pure True)

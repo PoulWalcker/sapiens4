@@ -36,4 +36,6 @@ lookupAsset path = find ((==path) . assetRoute) allAssets
 allAssets :: [Asset]
 allAssets = [Asset p "text/html" "app/shell/index.html" | p <- ["/","/workspace/","/workspace/index.html"]]
  ++ [Asset "/workspace/app.js" "text/javascript" ".build/web/app.js"]
+ ++ [Asset "/host-crypto.html" "text/html" "app/shell/host-crypto.html"]
+ ++ [Asset "/host-crypto.js" "text/javascript" "app/shell/host-crypto.js"]
  ++ [Asset route mime file | (route,mime,file) <- publicAssets]

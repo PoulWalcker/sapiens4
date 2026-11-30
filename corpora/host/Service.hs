@@ -26,10 +26,16 @@ import System.FilePath
 import System.Info
 import Types
 import qualified Telemetry
+import qualified TelemetryWire
 import DataRoot
 import qualified Computer
 import qualified Store as DB
 import qualified AppStorage as A
+import qualified Append4.KV as K
+import Environment (EnvironmentRecord(..))
+import Yoke (readAfter, shareable)
+import Config (yokeHistoryLimit)
+import qualified Network.HTTP.Types as H
 import qualified Migrations
 import qualified Clock
 import Population
@@ -74,6 +80,7 @@ openService clock gate telemetry choice path = do
       files <- newIORef Set.empty
       voicePieces <- newIORef M.empty
       let s=Service gate root repo guard lock stopping worker runs lease endpoint pulse actors store clock revision subscribers files voicePieces telemetry corporaId
+      ensureEnvironment s
       A.transaction store $ do
        rows <- DB.agents s
        when (null rows) $ void (createAgent s (obj [("name",str "ChiefSapi"),("role",str "Head of Corpora")]))
@@ -204,6 +211,13 @@ savePreferences s d = do
  let current=merge prefs (if has d "attachment_drafts" then put "attachment_drafts" (obj drafts) d else d)
  DB.saveSingleton s DB.Preferences current
  pure (obj [("saved",Bool True),("preferences",current)])
+yokeHistory :: Service -> Text -> IO Value
+yokeHistory s query = do
+ after <- maybe (failure (H.statusCode H.badRequest400) "Expected after as a whole number") pure (readAfter query)
+ source <- loadValue s environmentKey (Nothing :: Maybe EnvironmentRecord)
+ page <- K.historyPage (serviceStore s) after yokeHistoryLimit
+ pure (obj [("environment",toJSON (environmentId <$> source)),("appends",toJSON (map shareable page))])
+
 data Route = Route Text Text
 
 dispatch :: Telemetry.RequestTransport -> Service -> Route -> Maybe Value -> IO (Int,BL.ByteString,Text)
@@ -222,10 +236,11 @@ dispatch transport s (Route method target) body = locked s $ do
  case (method,parts) of
   ("GET",["api","telemetry"]) -> json 200 $ do
    telemetry <- readIORef (serviceTelemetry s)
-   maybe (pure (obj [("enabled",Bool False),("available",Bool False)])) Telemetry.consentView telemetry
+   maybe (pure (obj [("enabled",Bool False),("available",Bool False)])) (fmap toJSON . Telemetry.consentView) telemetry
   ("POST",["api","telemetry","heartbeat"]) -> json 202 $ do
    telemetry <- readIORef (serviceTelemetry s)
-   forM_ telemetry $ \reporter -> Telemetry.uiHeartbeat reporter (Just (serviceCorporaId s)) (Telemetry.parseClientContext d) d
+   forM_ telemetry $ \reporter ->
+    mapM_ (Telemetry.emit reporter . Telemetry.UIHeartbeat) (TelemetryWire.parseHeartbeat (Just (Telemetry.CorporaId (serviceCorporaId s))) (TelemetryWire.parseClientContext d) d)
    pure (obj [("accepted",Bool True)])
   ("GET",["api","model-settings"]) -> json 200 (toJSON <$> readModelSettings s)
   ("GET",["api","providers"]) -> json 200 (Provider.providersView (repositoryRoot s))
@@ -235,6 +250,7 @@ dispatch transport s (Route method target) body = locked s $ do
   ("GET",["api","corpora"]) -> json 200 (corporaIdentity s)
   ("GET",["api","corpora","operations",operation]) -> json 200 $ do identity<-corporaIdentity s; pure (obj [("applied",Bool (has (toJSON (corporaOperations cfg)) operation)),("corpora",identity)])
   ("PUT",["api","corpora","lifecycle"]) -> json 200 (Mgt.lifecycle s d)
+  ("GET",["api","yoke","history"]) -> json (H.statusCode H.ok200) (yokeHistory s query)
   ("GET",["api","decision-prompts"]) -> json 200 (obj . (:[]) . ("prompts",) . arr <$> D.templates s)
   ("PUT",["api","decision-prompts",node]) -> json 200 (D.editTemplate s node d)
   ("GET",["api","agents",a,"tasks"]) -> do
@@ -256,7 +272,15 @@ dispatch transport s (Route method target) body = locked s $ do
   ("POST",["api","groups",gid,"calls",rid,action]) -> json 200 (GC.actionGroup s gid rid action)
   ("POST",["api","agents"]) -> json 201 $ do row<-createAgent s d; Mgt.prepare s (at row "id"); pure row
   ("PUT",["api","agents",a]) -> json 200 (updateAgent s a d)
-  ("POST",["api","agents",a,"messages"]) -> json 202 (E.submitTurn transport s a d)
+  ("POST",["api","agents",a,"messages"]) -> json 202 $ do
+   let supplied = TelemetryWire.parseClientContext (get d "client_context")
+   context <- case transport of
+    Telemetry.Direct -> do
+     reporter <- readIORef (serviceTelemetry s)
+     maybe (pure Nothing) (\telemetry -> Telemetry.localClientContext telemetry supplied) reporter
+    Telemetry.Remote -> pure supplied
+    Telemetry.UnknownTransport -> pure supplied
+   E.submitTurn transport context s a d
   ("POST",["api","agents",a,"control"]) -> json 200 (withActor s a Nothing (Mgt.control s a d))
   ("GET",["api","agents",a,"turns",tid,"audit"]) -> json 200 $ do
    void (DB.agent s a)

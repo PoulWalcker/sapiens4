@@ -31,12 +31,14 @@ def fixtureEnvironment (directory : FilePath) : IO (Array (String × Option Stri
   return #[("SAPIENS_TEST_PROMPTS", (directory / "fixture-prompts").toString), ("SAPIENS_CODEX_BINARY", provider.toString),
     ("SAPIENS_REPOSITORY", (root / ".build/spec").toString), ("SAPIENS_WHISPER_URL", "http://127.0.0.1:9")]
 
-def withHostMode (crash : Bool) (directory : FilePath) (use : Host → IO α) : IO α := do
+def withHostProcess (crash desktop : Bool) (extra : Array (String × Option String))
+    (directory : FilePath) (use : Host → IO α) : IO α := do
   let root ← repoRoot
+  let mode := if desktop then #["--desktop"] else #[]
   let child ← IO.Process.spawn {
     cmd := (binary root "sapiens4").toString
-    args := #["--desktop", "--port", "0", "--data-dir", directory.toString]
-    cwd := root, env := ← fixtureEnvironment directory, stdin := .piped, stdout := .piped }
+    args := mode ++ #["--port", "0", "--data-dir", directory.toString]
+    cwd := root, env := (← fixtureEnvironment directory) ++ extra, stdin := .piped, stdout := .piped }
   try
     let greeting ← IO.asTask child.stdout.getLine .dedicated
     let line ← untilSome "host startup" do
@@ -47,11 +49,11 @@ def withHostMode (crash : Bool) (directory : FilePath) (use : Host → IO α) : 
     let some port := (address.toString.splitOn "/").head!.toNat?
       | throw <| IO.userError "Invalid host port"
     let result ← use ⟨s!"http://127.0.0.1:{port}"⟩
-    if crash then child.kill else
+    if crash || !desktop then child.kill else
       child.stdin.putStrLn "stop"
       child.stdin.flush
     let status ← untilSome "clean host shutdown" child.tryWait
-    IO.ofExcept <| requireThat "host shutdown failed" (crash || status == 0)
+    IO.ofExcept <| requireThat "host shutdown failed" (crash || !desktop || status == 0)
     return result
   catch error =>
     try
@@ -60,6 +62,12 @@ def withHostMode (crash : Bool) (directory : FilePath) (use : Host → IO α) : 
         discard child.wait
     catch cleanup => throw <| IO.userError s!"{error}; host cleanup failed: {cleanup}"
     throw error
+
+def withHostMode (crash : Bool) (directory : FilePath) (use : Host → IO α) : IO α :=
+  withHostProcess crash true #[] directory use
+
+def withHeadlessHost (browser : String) (directory : FilePath) (use : Host → IO α) : IO α :=
+  withHostProcess false false #[("SAPIENS_HEADLESS_BROWSER", some browser)] directory use
 
 def withHost (directory : FilePath) (use : Host → IO α) : IO α := withHostMode false directory use
 def withCrashedHost (directory : FilePath) (use : Host → IO α) : IO α := withHostMode true directory use

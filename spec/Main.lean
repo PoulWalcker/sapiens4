@@ -36,10 +36,15 @@ def headlessJobs : List Job := [
 def browserJobs : List Job := [
   ("Browser bindings, crypto and onboarding", SystemJobs.preserveBrowserApplicationBehavior),
   ("Remote crypto requires an open browser", SystemJobs.requireAnOpenBrowserForRemoteCrypto),
+  ("Remote crypto in a headless browser", SystemJobs.encryptRemoteControlInAHeadlessBrowser),
   ("Resume remote work after reopening", Founder.resumeRemoteWorkWhenBrowserReopens),
   ("Deduplicate remote work across restart", Founder.processRedeliveredRemoteWorkOnce),
   ("Consent withdrawal before pairing approval", Founder.withdrawConsentBeforeTheOtherDeviceApproves),
-  ("Remote device approval, reconnection and revocation", Founder.approveOneDeviceThenRevokeItsMailbox)]
+  ("Remote device approval, reconnection and revocation", Founder.approveOneDeviceThenRevokeItsMailbox),
+  ("Keep one host key across pairings and restart", Founder.keepOneHostKeyAcrossPairings),
+  ("Keep one environment across restart", User.keepOneEnvironmentAcrossRestart),
+  ("Share history without device keys", User.shareHistoryWithoutDeviceKeys),
+  ("Catch up from another machine without repeating", User.catchUpWithoutRepeating)]
 
 def desktopJobs : List Job := [
   ("Desktop messaging and reply persistence", User.sendAndReadOneDesktopReply),
