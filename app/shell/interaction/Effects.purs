@@ -124,7 +124,8 @@ runUpdate runtime dispatch action = do
     U.ConnectRecord record -> do
       current <- H.get
       liftEffect $ Updates.stop runtime.updates
-      refresh runtime dispatch current $ C.authenticate runtime (M.remote current) current.browserTelemetryEnabled record *> C.request runtime (M.remote current) record "/api/state" "GET" D.null
+      let authenticate = C.authenticate runtime (M.remote current) current.browserTelemetryEnabled record
+      refresh runtime dispatch current $ authenticate *> C.request runtime (M.remote current) record "/api/state" "GET" D.null
     U.ChangeLifecycle command -> attempt (C.reconcile runtime (M.remote requested) requested.records requested.active *> C.lifecycle runtime (M.remote requested) (M.activeRecord requested) (X.lifecycleName command)) $
       runUpdate runtime dispatch <<< U.LifecycleReceived requested.epoch <<< either (Left <<< message) (Right <<< X.corpora)
     U.Dispatch next -> dispatch next
@@ -240,7 +241,9 @@ sync runtime = do
     B.setStyle (B.Selector "html") (B.StyleProperty "color-scheme") m.theme
     B.setAttribute (B.Selector "link[rel=icon]") (B.Attribute "href") $ if M.darkTheme m.theme then "/favicon-dark.svg" else "/favicon.svg"
     B.setAttribute (B.Selector "body") (B.Attribute "data-pane-limit") $ show $ N.limit m.env
-    if N.limit m.env < 3 then B.setAttribute (B.Selector "body") (B.Attribute "data-mobile-ui") "" else B.removeAttribute (B.Selector "body") (B.Attribute "data-mobile-ui")
+    if N.limit m.env < 3
+      then B.setAttribute (B.Selector "body") (B.Attribute "data-mobile-ui") ""
+      else B.removeAttribute (B.Selector "body") (B.Attribute "data-mobile-ui")
     when (m.env.viewportScale == 1.0) $ B.setStyle (B.Selector "html") (B.StyleProperty "--mobile-viewport-height") (show (m.env.viewportHeight) <> "px")
     B.showDialog (if maybe false (M.corporaDialog <<< _.kind) m.dialog then "#corpora-dialog" else "#modal") $ m.dialog /= Nothing
     W.sync runtime.idleTabs m
@@ -252,4 +255,5 @@ resizeComposer = do
   if N.limit m.env == 3 then liftEffect $ B.setStyle (B.Selector "#message-input") (B.StyleProperty "height") "" else do
     liftEffect $ B.setStyle (B.Selector "#message-input") (B.StyleProperty "height") "44px"
     box <- liftEffect $ Platform.measure "#message-input"
-    when (box.height > 0.0) $ liftEffect $ B.setStyle (B.Selector "#message-input") (B.StyleProperty "height") (show (min 140.0 $ max 44.0 $ box.scrollHeight) <> "px")
+    let fitted = show (min 140.0 $ max 44.0 $ box.scrollHeight) <> "px"
+    when (box.height > 0.0) $ liftEffect $ B.setStyle (B.Selector "#message-input") (B.StyleProperty "height") fitted

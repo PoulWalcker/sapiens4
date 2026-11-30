@@ -18,7 +18,11 @@ statusPollMillis :: Number
 statusPollMillis = 60000.0
 
 heartbeatDue :: Boolean -> Boolean -> Number -> Number -> Number -> Environment -> Boolean
-heartbeatDue hostConsent sourceConsent interval previous now env = hostConsent && sourceConsent && not env.hidden && interval > 0.0 && (previous == 0.0 || now-previous >= interval)
+heartbeatDue hostConsent sourceConsent interval previous now env = consented && visible && elapsed
+  where
+  consented = hostConsent && sourceConsent
+  visible = not env.hidden && interval > 0.0
+  elapsed = previous == 0.0 || now-previous >= interval
 
 deviceConsent :: Boolean -> Environment -> Effect Boolean
 deviceConsent browserConsent env = if env.native then pure true else map (\saved -> browserConsent && consentGiven saved) (B.storageRead browserConsentKey)

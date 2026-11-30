@@ -38,12 +38,18 @@ consentLabel scope = case scope of
   HostApp -> "App"
   ThisBrowser -> "Browser"
 
+onThisDevice :: M.Model -> Boolean
+onThisDevice m = not (M.remote m) && (M.activeRecord m).location == X.Local
+
 telemetryConsent :: ConsentScope -> ConsentMarker -> Boolean -> (Boolean -> Action) -> V.Html
 telemetryConsent kind marker checked action = V.div "telemetry-consent"
-  [V.node "label" [] [V.node "input" [V.attr "type" "checkbox",V.label $ "Share basic usage statistics for " <> scope,V.bool "checked" checked,V.check action] [],V.text "Share basic usage statistics"]
+  [V.node "label" []
+    [V.node "input" [V.attr "type" "checkbox",V.label $ "Share basic usage statistics for " <> scope,V.bool "checked" checked,V.check action] []
+    ,V.text "Share basic usage statistics"]
   ,V.node "details" [V.cls "telemetry-info"]
     [V.textNode "summary" [V.label "About usage statistics"] "ⓘ"
-    ,V.textNode "span" [V.cls "telemetry-tooltip",V.attr "role" "tooltip"] "Shares usage counts and app/device context. No conversations, prompts, files, paths or account details."]
+    ,V.textNode "span" [V.cls "telemetry-tooltip",V.attr "role" "tooltip"]
+      "Shares usage counts and app/device context. No conversations, prompts, files, paths or account details."]
   ,case marker of
     Labelled -> V.textNode "small" [] (consentLabel kind)
     Unlabelled -> V.text ""]
@@ -115,7 +121,8 @@ view m = case m.dialog of
       ,V.node "h2" [V.id "dialog-title",V.attr "tabindex" "-1"] [V.text $ dialogTitle d]
       ,body m d
       ,V.textNode "p" [V.cls "corpora-feedback",V.attr "role" "status"] ((M.dialogError d))
-      ,V.when (not (M.remote m) && (M.activeRecord m).location == X.Local && A.elem d.kind [M.AIProviders,M.Computer] && M.dialogError d /= "") $ V.button "button" "Check again" $ OnboardingPoll d.identity]
+      ,V.when (onThisDevice m && A.elem d.kind [M.AIProviders,M.Computer] && M.dialogError d /= "") $
+        V.button "button" "Check again" $ OnboardingPoll d.identity]
     ,V.when (d.kind == M.Models) $ V.div "model-save-row"
       [V.textNode "span" [V.cls "model-hint",V.attr "role" "status",V.attr "aria-live" "polite"] $ case d.content of
         F.ModelPreview draft -> modelSettingsStatus m draft
@@ -147,10 +154,13 @@ body m d = case d.kind of
     ,V.node "details" [V.cls "workspace-settings-help"]
       [V.textNode "summary" [] "About this workspace"
       ,V.p "" "Talk to your Sapis in chat, manage their notes, and save documents in their workspaces. Sapis can delegate requests through ChiefSapi."
-      ,V.p "" "Use the corpora menu to switch workspaces. Active and Paused describe execution on the host; Connecting means this device is restoring its connection."]]
+      ,V.p "" $ "Use the corpora menu to switch workspaces. Active and Paused describe execution on the host; "
+        <> "Connecting means this device is restoring its connection."]]
   M.Models -> case d.content of
     F.ModelPreview draft | draft.loaded -> V.node "fieldset" [V.cls "model-settings-controls",V.disabled $ M.dialogBusy d] [modelSettings m draft]
-    F.ModelPreview _ -> if M.dialogBusy d then V.p "model-hint" "Loading saved settings…" else V.button "button" "Retry loading settings" $ DialogCommand Intent.ReloadModelSettings
+    F.ModelPreview _
+      | M.dialogBusy d -> V.p "model-hint" "Loading saved settings…"
+      | otherwise -> V.button "button" "Retry loading settings" $ DialogCommand Intent.ReloadModelSettings
     _ -> V.p "" "Close and reopen Models to load settings."
   M.AIProviders -> case d.content of
     F.Setup value -> aiProvidersView d value
@@ -166,7 +176,9 @@ body m d = case d.kind of
     [V.div "settings-row"
       [V.span [] (if m.snapshot.computer.built then "Computer helper is installed" else "Computer helper is missing. Reinstall Sapiens to repair it.")
       ,V.span [V.cls "tag"] (if owner == "" then "Available" else "In use · " <> (M.agent m owner).name)]
-    ,V.p "" (if windows then "Windows UI Automation works with accessible apps. Elevated apps and secure system dialogs cannot be controlled." else "Computer control is optional. Chat does not need Accessibility access.")
+    ,V.p "" (if windows
+      then "Windows UI Automation works with accessible apps. Elevated apps and secure system dialogs cannot be controlled."
+      else "Computer control is optional. Chat does not need Accessibility access.")
     ,case d.content of
       F.Setup value -> computerAccess d value
       _ -> V.p "" "Checking computer access…"]
@@ -255,7 +267,7 @@ modelSettings m draft = V.div "model-settings"
     [V.div "model-row model-head" $ map (V.span []) ["","","Provider","Model","Effort"]
     ,row "Default" F.CorporaDefault [] (Just draft.defaults)]
     <> map (\a -> row a.name (F.SapiOverride a.id) [{value:"",label:"Use default"}] (O.lookup a.id draft.overrides)) sapis
-  ,V.when (not (M.remote m) && (M.activeRecord m).location == X.Local) $ V.button "model-link" "Manage AI connections" $ DialogCommand Intent.ManageModelConnections]
+  ,V.when (onThisDevice m) $ V.button "model-link" "Manage AI connections" $ DialogCommand Intent.ManageModelConnections]
   where
   sapis = A.filter (\a -> not (M.isGroup a || a.retired)) m.agents
   select caption current options choose = V.node "select" [V.label caption,V.disabled (A.length options < 2),V.change choose]
@@ -268,8 +280,10 @@ modelSettings m draft = V.div "model-settings"
     ,select (name <> " provider") (maybe inheritValue _.provider choice) (inherit <> map (\provider -> {value:provider.id,label:provider.name}) draft.providers)
       (\value -> DialogCommand $ Intent.EditModel target $ if value == "" then F.InheritDefault else F.ChooseProvider value)]
     <> maybe [V.span [V.cls "model-inherited"] $ summary draft.defaults] (\current ->
-      [select (name <> " model") current.model (map (\model -> {value:model.model,label:model.label}) $ F.catalogModels draft current.provider) (DialogCommand <<< Intent.EditModel target <<< F.ChooseModel)
-      ,select (name <> " effort") current.effort (maybe [cliDefault] efforts $ F.catalogModel draft current) (DialogCommand <<< Intent.EditModel target <<< F.ChooseEffort)]) choice
+      [select (name <> " model") current.model (map (\model -> {value:model.model,label:model.label}) $ F.catalogModels draft current.provider)
+        (DialogCommand <<< Intent.EditModel target <<< F.ChooseModel)
+      ,select (name <> " effort") current.effort (maybe [cliDefault] efforts $ F.catalogModel draft current)
+        (DialogCommand <<< Intent.EditModel target <<< F.ChooseEffort)]) choice
   summary choice = S.joinWith " · "
     [maybe choice.provider _.name $ A.find ((_ == choice.provider) <<< _.id) draft.providers
     ,maybe choice.model _.label $ F.catalogModel draft choice
@@ -363,7 +377,10 @@ saveEntity :: M.Dialog -> Either String SaveRequest
 saveEntity d = case d.kind of
   M.AgentSettings
     | not (D.matches "^[A-Z][A-Za-z0-9_.:#+|()&$^\\-]*$" d.fields.name) -> Left nameHelp
-    | otherwise -> Right {path:"/api/agents/" <> B.encodeURI (F.contextId d.record),method:"PUT",body:D.json {name:d.fields.name,role:d.fields.role,manager:if d.fields.manager == "" then D.null else D.text d.fields.manager},caption:"Sapi saved."}
+    | otherwise ->
+      let manager = if d.fields.manager == "" then D.null else D.text d.fields.manager
+          body = D.json {name:d.fields.name,role:d.fields.role,manager}
+      in Right {path:"/api/agents/" <> B.encodeURI (F.contextId d.record),method:"PUT",body,caption:"Sapi saved."}
   M.GroupSettings -> Right {path:"/api/groups/" <> B.encodeURI (F.contextId d.record),method:"PUT",body:D.json {name:d.fields.name,description:d.fields.description,lead:d.fields.lead,members:d.fields.members,revision:d.fields.revision},caption:"Group saved."}
   _ -> Left "This dialog does not edit a Sapi or Group."
 

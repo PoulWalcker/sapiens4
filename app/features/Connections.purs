@@ -62,7 +62,8 @@ write key value = do
 
 json :: String -> String -> Json -> Aff Json
 json path method body = do
-  response <- toAffE $ B.request path $ {method, body: if B.bodyless method then "" else D.encode body, headers: D.json {"Content-Type": "application/json", "X-Sapiens-Local": "1"}}
+  let headers = D.json {"Content-Type": "application/json", "X-Sapiens-Local": "1"}
+  response <- toAffE $ B.request path $ {method, body: if B.bodyless method then "" else D.encode body, headers}
   let value = D.parse $ D.s "text" response
   when (D.n "status" response < 200.0 || D.n "status" response >= 300.0) $ throwError $ error $ D.fallback "Request failed" (D.s "error" value)
   unless (D.valid value) $ throwError $ error "Invalid host response"

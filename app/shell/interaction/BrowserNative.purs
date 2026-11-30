@@ -159,7 +159,9 @@ chooseFile accept limit = do
       content <- toAffE $ readFile file
       case S.indexOf (S.Pattern ",") content of
         Nothing -> throwError $ error "Could not read this file."
-        Just index -> pure $ Just {name: info.name, mime: if info.mime == "" then Nothing else Just info.mime, size: info.size, data: S.drop (index + 1) content}
+        Just index ->
+          let mime = if info.mime == "" then Nothing else Just info.mime
+          in pure $ Just {name: info.name, mime, size: info.size, data: S.drop (index + 1) content}
 
 readQR :: Image -> {width :: Int, height :: Int} -> Int -> Effect Json
 readQR image size limit = do

@@ -48,7 +48,9 @@ handle runtime dispatch action = case action of
       E.sync runtime
       case kind of
         M.Models -> loadModelSettings m d
-        M.Computer | localSetup m && m.snapshot.computer.platform == "linux" -> receive d.identity (\value -> E.modifyDialog d.identity _ {content=F.computerAccess value,status=M.Editing}) $ E.api runtime m "/api/computer" "GET" D.null
+        M.Computer | localSetup m && m.snapshot.computer.platform == "linux" ->
+          receive d.identity (\value -> E.modifyDialog d.identity _ {content=F.computerAccess value,status=M.Editing}) $
+            E.api runtime m "/api/computer" "GET" D.null
         M.DecisionPrompts -> receive d.identity (\value -> E.modifyDialog d.identity _ {content=F.Prompts $ map F.prompt $ D.rows "prompts" value,fields=F.decode $ D.first $ D.rows "prompts" value,status=M.Editing}) $ E.api runtime m "/api/decision-prompts" "GET" D.null
         M.RelayList -> receive d.identity (\value -> E.modifyDialog d.identity _ {content=F.relayRegistry value,status=M.Editing}) $ C.json "/api/host/relays" "GET" D.null
         M.AIProviders -> when (localSetup m) $ dispatch $ OnboardingPoll d.identity
@@ -121,7 +123,8 @@ handle runtime dispatch action = case action of
     settings <- E.api runtime m "/api/model-settings" "GET" D.null
     pure {providers,settings}
   acceptModelSettings identity value = E.modifyDialog identity \current -> case current.content of
-    F.ModelPreview draft -> current {content=F.ModelPreview $ F.savedModelDraft value.settings draft {providers=F.modelProviders value.providers},status=M.Editing}
+    F.ModelPreview draft ->
+      current {content=F.ModelPreview $ F.savedModelDraft value.settings draft {providers=F.modelProviders value.providers},status=M.Editing}
     _ -> current
   saved caption _ = dispatch CloseDialog *> E.notify caption *> dispatch Poll
   submit m d = case d.kind of
@@ -223,7 +226,7 @@ handle runtime dispatch action = case action of
       Intent.InstallPrompt -> void $ H.fork $ void $ H.liftAff $ try $ toAffE B.installPrompt
       _ -> traverse_ (\d -> unless (M.dialogBusy d) $ dialogCommand m d command) m.dialog
   dialogCommand m d command = case command of
-    Intent.ManageModelConnections -> when (d.kind == M.Models && not (M.dialogBusy d) && not (M.remote m) && (M.activeRecord m).location == X.Local) do
+    Intent.ManageModelConnections -> when (d.kind == M.Models && not (M.dialogBusy d) && Dialog.onThisDevice m) do
       let next = Dialog.make M.AIProviders F.NoRecord m
       H.modify_ \current -> (Dialog.push next current) {dialog=Just next}
       E.sync runtime

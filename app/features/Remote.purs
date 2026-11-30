@@ -118,7 +118,12 @@ deviceInfo :: Environment -> Json
 deviceInfo env =
   let info = clientDetails env
       platform = fromMaybe "Unknown platform" info.os
-  in D.json {name:info.name,platform:platform <> (if info.version == "" then "" else " " <> info.version),client:if env.native then "Sapiens4 desktop" else if env.installed then "Sapiens4 Home Screen app" else "Sapiens4 browser"}
+      version = if info.version == "" then "" else " " <> info.version
+      client
+        | env.native = "Sapiens4 desktop"
+        | env.installed = "Sapiens4 Home Screen app"
+        | otherwise = "Sapiens4 browser"
+  in D.json {name:info.name,platform:platform <> version,client}
 
 create :: Json -> Aff Transport
 create source = do
@@ -278,7 +283,8 @@ request client timeout payload = do
   connection <- liftEffect $ Ref.read client.connection
   let plain = D.encode $ D.merge (D.json {v: protocol, room: D.get "room" session, direction: "phone-to-desktop", corpora_id: D.at ["corpora","id"] session, connection_id: connection, device_info: deviceInfo env, id, expires: (time + I.toNumber timeout) / 1000.0}) payload
   when (B.byteLength (B.base64Encode plain) > 16000000) $ throwError $ error "Request is too large."
-  let frame = D.json {sender: D.at ["keys","publicKey"] session, nonce, ciphertext: B.box plain {nonce, peer: D.s "desktop" session, secret: D.str $ D.at ["keys","secretKey"] session}}
+  let sealing = {nonce, peer: D.s "desktop" session, secret: D.str $ D.at ["keys","secretKey"] session}
+      frame = D.json {sender: D.at ["keys","publicKey"] session, nonce, ciphertext: B.box plain sealing}
   makeAff \done -> do
     Ref.modify_ (O.insert id done) client.pending
     serialId <- serial client
@@ -299,7 +305,8 @@ authenticate client pairing metadataAllowed = do
   session <- liftEffect $ Ref.read client.session
   env <- liftEffect Platform.environment
   permitted <- if pairing then liftEffect $ Telemetry.deviceConsent metadataAllowed env else pure false
-  let payload = if pairing then D.json {kind: "pair", secret: D.get "secret" session, telemetry_context:if permitted then Telemetry.requestMetadata env else D.null} else D.json {kind: "request", op: "resume"}
+  let context = if permitted then Telemetry.requestMetadata env else D.null
+      payload = if pairing then D.json {kind: "pair", secret: D.get "secret" session, telemetry_context: context} else D.json {kind: "request", op: "resume"}
   result <- request client (if pairing then 180000 else 15000) $ D.put "device_info" (deviceInfo env) payload
   let corpora = D.get "corpora" result
       previous = D.str $ D.at ["corpora","id"] session

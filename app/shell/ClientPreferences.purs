@@ -46,7 +46,8 @@ install arguments = do
     when (restored /= token) $ for_ saved \values -> do
       keys <- preferenceKeys
       traverse_ N.storageRemove $ A.filter (\key -> not (O.member key values)) keys
-      traverse_ (\(Tuple key value) -> when (allowed key) $ void $ N.storageWrite (N.StorageKey key) $ D.str value) $ (O.toUnfoldable values :: Array (Tuple String Json))
+      let restore (Tuple key value) = when (allowed key) $ void $ N.storageWrite (N.StorageKey key) $ D.str value
+      traverse_ restore (O.toUnfoldable values :: Array (Tuple String Json))
       N.sessionWrite (N.StorageKey "s4.native.restore") token
     N.observeStorage \(N.StorageKey key) value -> notify key value
     publish

@@ -37,7 +37,9 @@ blocked state = do
 render :: Setup -> Effect Unit
 render state = do
   choices <- N.queryAll ".setup-choice"
-  traverse_ (\{index, value} -> N.nodeAttribute value (N.Attribute "aria-pressed") $ if (index == 0) == (state.choice == Fresh) then "true" else "false") $ A.mapWithIndex (\index value -> {index, value}) choices
+  let pressed index = if (index == 0) == (state.choice == Fresh) then "true" else "false"
+  traverse_ (\{index, value} -> N.nodeAttribute value (N.Attribute "aria-pressed") $ pressed index) $
+    A.mapWithIndex (\index value -> {index, value}) choices
   disabled <- blocked state
   set "button" (Property "disabled") $ D.bool disabled
   set "#terms-consent" (Property "disabled") $ D.bool state.busy

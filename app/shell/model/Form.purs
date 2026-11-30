@@ -8,7 +8,9 @@ import Sapiens.Domain as X
 import Foreign.Object as O
 import Sapiens.Data as D
 
-data Field = Name | Role | Manager | Description | Lead | Title | Body | Assignee | State | Value | Node | Path | Content | Scope | Message | Connection | Invitation | Code | Pending | Link | Expiration | Qr | Accepted | Archived | ShowLink
+data Field
+  = Name | Role | Manager | Description | Lead | Title | Body | Assignee | State | Value | Node | Path | Content
+  | Scope | Message | Connection | Invitation | Code | Pending | Link | Expiration | Qr | Accepted | Archived | ShowLink
 derive instance eqField :: Eq Field
 
 type Fields =
@@ -176,7 +178,9 @@ derive instance eqContent :: Eq Content
 type ModelChoice = {provider :: String, model :: String, effort :: String}
 type CatalogModel = {model :: String, label :: String, isDefault :: Boolean, defaultEffort :: String, efforts :: Array String}
 type ModelProvider = {id :: String, name :: String, recommended :: ModelChoice, models :: Array CatalogModel}
-type ModelDraft = {providers :: Array ModelProvider, defaults :: ModelChoice, overrides :: O.Object ModelChoice, loaded :: Boolean, revision :: Number, saved :: Json}
+type ModelDraft =
+  { providers :: Array ModelProvider, defaults :: ModelChoice, overrides :: O.Object ModelChoice
+  , loaded :: Boolean, revision :: Number, saved :: Json }
 data ModelTarget = CorporaDefault | SapiOverride String
 data ModelEdit = InheritDefault | ChooseProvider String | ChooseModel String | ChooseEffort String
 
@@ -188,7 +192,9 @@ modelProviders value = map provider $ D.rows "providers" value
   where
   provider row = {id:D.s "id" row,name:D.s "name" row,recommended:choice (D.get "recommended" row),models:map model $ D.rows "models" row}
   choice raw = {provider:D.s "provider" raw,model:D.s "model" raw,effort:D.s "effort" raw}
-  model row = {model:D.s "model" row,label:D.s "displayName" row,isDefault:D.b "isDefault" row,defaultEffort:D.s "defaultReasoningEffort" row,efforts:D.strings $ D.get "efforts" row}
+  model row =
+    { model:D.s "model" row, label:D.s "displayName" row, isDefault:D.b "isDefault" row
+    , defaultEffort:D.s "defaultReasoningEffort" row, efforts:D.strings $ D.get "efforts" row }
 
 catalogModels :: ModelDraft -> String -> Array CatalogModel
 catalogModels draft provider = A.concatMap _.models $ A.filter ((_ == provider) <<< _.id) draft.providers
@@ -211,7 +217,9 @@ modelDraftChanged :: ModelDraft -> Boolean
 modelDraftChanged draft = modelDraftPayload draft /= draft.saved
 
 savedModelDraft :: Json -> ModelDraft -> ModelDraft
-savedModelDraft value draft = draft {defaults=choice (D.get "defaults" value),overrides=map choice $ fromMaybe O.empty $ toObject $ D.get "overrides" value,revision=D.n "revision" value,saved=value,loaded=true}
+savedModelDraft value draft = draft
+  { defaults=choice (D.get "defaults" value), overrides=map choice $ fromMaybe O.empty $ toObject $ D.get "overrides" value
+  , revision=D.n "revision" value, saved=value, loaded=true }
   where
   choice raw = {provider:D.s "provider" raw,model:D.s "model" raw,effort:D.s "effort" raw}
 

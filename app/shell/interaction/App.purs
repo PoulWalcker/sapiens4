@@ -72,7 +72,9 @@ handle runtime input = session input
     Initialize -> do
       H.modify_ _ {feedback="Connecting…"}
       void $ H.subscribe $ const Poll <$> Updates.events runtime.updates
-      traverse_ (\(Tuple target event) -> void $ H.subscribe $ (Global <<< Browser.globalEvent event) <$> HS.makeEmitter (B.subscribe (B.EventSource target) event))
+      let listen (Tuple target event) =
+            void $ H.subscribe $ (Global <<< Browser.globalEvent event) <$> HS.makeEmitter (B.subscribe (B.EventSource target) event)
+      traverse_ listen
         [Tuple "window" "error",Tuple "window" "unhandledrejection",Tuple "window" "resize",Tuple "viewport" "resize",Tuple "window" "online",Tuple "window" "storage",Tuple "window" "pagehide",Tuple "window" "pageshow",Tuple "window" "popstate",Tuple "window" "beforeinstallprompt",Tuple "document" "visibilitychange",Tuple "document" "click"]
       void $ H.subscribe $ GlobalEvent "keydown" <$> HS.makeEmitter (B.subscribeEvent (B.EventSource "document") "keydown")
       void $ H.subscribe $ HS.makeEmitter \emit -> B.subscribeMedia "(prefers-color-scheme: dark)" $ emit RefreshTheme
@@ -118,12 +120,15 @@ handle runtime input = session input
       now <- liftEffect B.now
       checked <- liftEffect $ Ref.read runtime.telemetryChecked
       let host = if M.remote m then m.active else "local"
-      when ((not (M.remote m) || (m.active /= "" && M.online m)) && (host /= checked.host || now-checked.at >= Telemetry.statusPollMillis)) do
+      let reachable = not (M.remote m) || (m.active /= "" && M.online m)
+          stale = host /= checked.host || now-checked.at >= Telemetry.statusPollMillis
+      when (reachable && stale) do
         liftEffect $ Ref.write {at:now,host} runtime.telemetryChecked
         E.attempt (if M.remote m then E.api runtime m "/api/telemetry" "GET" D.null else C.json "/api/host/telemetry" "GET" D.null) \result -> do
           case result of
             Left _ -> pure unit
-            Right value -> H.modify_ _ {telemetryEnabled=D.b "enabled" value,telemetryInterval=D.n "heartbeat_interval_ms" value,telemetryError=D.s "error" value}
+            Right value ->
+              H.modify_ _ {telemetryEnabled=D.b "enabled" value,telemetryInterval=D.n "heartbeat_interval_ms" value,telemetryError=D.s "error" value}
           telemetryHeartbeat
       telemetryHeartbeat
     Copy text caption -> do
@@ -278,7 +283,9 @@ handle runtime input = session input
     now <- liftEffect B.now
     previous <- liftEffect $ Ref.read runtime.telemetryHeartbeat
     permitted <- liftEffect $ Telemetry.deviceConsent m.browserTelemetryEnabled env
-    when (Telemetry.heartbeatDue m.telemetryEnabled permitted m.telemetryInterval previous now env && (not (M.remote m) || (m.active /= "" && M.online m))) do
+    let reachable = not (M.remote m) || (m.active /= "" && M.online m)
+    when (Telemetry.heartbeatDue m.telemetryEnabled permitted m.telemetryInterval previous now env && reachable) do
       liftEffect $ Ref.write now runtime.telemetryHeartbeat
       let fields = Telemetry.metadata (M.remote m) (M.activeRecord m) now env
-      E.attempt (if M.remote m then E.api runtime m "/api/telemetry/heartbeat" "POST" fields else C.json "/api/host/telemetry/heartbeat" "POST" fields) (const $ pure unit)
+      let send = if M.remote m then E.api runtime m "/api/telemetry/heartbeat" "POST" fields else C.json "/api/host/telemetry/heartbeat" "POST" fields
+      E.attempt send (const $ pure unit)
