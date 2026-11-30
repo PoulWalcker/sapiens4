@@ -74,7 +74,8 @@ assignManager s a parent = do
 ensureAgent :: Service -> Value -> IO ()
 ensureAgent s row = do
  let a=at row "id"; work=workspaceRoot s a
- require (not (T.null a) && T.all (\c -> isAscii c && (isAlphaNum c || c `elem` ("_-"::String))) a) 500 "Invalid saved Sapi identity"
+ let allowed c = isAscii c && (isAlphaNum c || c `elem` ("_-"::String))
+ require (not (T.null a) && T.all allowed a) 500 "Invalid saved Sapi identity"
  createDirectoryIfMissing True work
  ensureMemo work (at row "name") (at row "role") `catch` (\(_::APIError) -> pure ())
  seedMemoBookmark s a
@@ -135,7 +136,9 @@ createAgent s d = do
  let row = toJSON (AgentProfile (AgentId a) name role selectedColor selected time)
  createDirectoryIfMissing True (serviceRoot s </> "agentpy/agents")
  createDirectory (agentRoot s a)
- saveValue s ("states/"<>a) (obj [("schema_version",num 3),("agid",str a),("revision",num 1),("turns",arr []),("chat",arr []),("events",arr []),("event_sequence",num 0),("last_output",Null),("initial_manager",parent)])
+ saveValue s ("states/"<>a) (obj
+  [ ("schema_version",num 3),("agid",str a),("revision",num 1),("turns",arr []),("chat",arr []),("events",arr [])
+  , ("event_sequence",num 0),("last_output",Null),("initial_manager",parent) ])
  DB.addAgent s row
  assignManager s a parent
  ensureAgent s row
@@ -264,19 +267,25 @@ instance FromJSON ModelSettingsDraft where
    unless (revision >= 0 && Map.size overrides <= 1000) $ fail "Invalid model settings revision or override count"
    pure (ModelSettingsDraft revision defaults overrides)) value
 instance ToJSON ModelSettingsDraft where
- toJSON draft = obj [("revision",num (modelSettingsRevision draft)),("defaults",toJSON (modelSettingsDefault draft)),("overrides",toJSON (modelSettingsOverrides draft))]
+ toJSON draft = obj
+  [ ("revision",num (modelSettingsRevision draft)),("defaults",toJSON (modelSettingsDefault draft))
+  , ("overrides",toJSON (modelSettingsOverrides draft)) ]
 
 activeModelSettings :: Service -> IO (Maybe ModelSettingsDraft)
 activeModelSettings s = loadValue s "model-settings" Nothing
 
 readModelSettings :: Service -> IO ModelSettingsDraft
-readModelSettings s = activeModelSettings s >>= maybe ((\configured -> ModelSettingsDraft 0 (providersDefault configured) Map.empty) <$> readProviders (repositoryRoot s)) pure
+readModelSettings s = activeModelSettings s >>= maybe configuredDefault pure
+ where configuredDefault = (\configured -> ModelSettingsDraft 0 (providersDefault configured) Map.empty) <$> readProviders (repositoryRoot s)
 
 data ProviderModel = ProviderModel { modelName :: Text, modelLabel :: Text, modelEfforts :: [Text], modelDefaultEffort :: Text, modelIsDefault :: Bool }
 instance FromJSON ProviderModel where
- parseJSON = withObject "Provider model" $ \o -> ProviderModel <$> o .: "model" <*> o .: "displayName" <*> o .: "efforts" <*> o .: "defaultReasoningEffort" <*> o .: "isDefault"
+ parseJSON = withObject "Provider model" $ \o -> ProviderModel <$> o .: "model" <*> o .: "displayName"
+  <*> o .: "efforts" <*> o .: "defaultReasoningEffort" <*> o .: "isDefault"
 instance ToJSON ProviderModel where
- toJSON m = obj [("model",str (modelName m)),("displayName",str (modelLabel m)),("efforts",toJSON (modelEfforts m)),("defaultReasoningEffort",str (modelDefaultEffort m)),("isDefault",Bool (modelIsDefault m))]
+ toJSON m = obj
+  [ ("model",str (modelName m)),("displayName",str (modelLabel m)),("efforts",toJSON (modelEfforts m))
+  , ("defaultReasoningEffort",str (modelDefaultEffort m)),("isDefault",Bool (modelIsDefault m)) ]
 
 data EventFormat = CodexJson | ClaudeStream | AgyStream
 instance FromJSON EventFormat where
@@ -288,7 +297,8 @@ instance FromJSON EventFormat where
 
 data Provider = Provider
  { providerId :: ProviderId, providerLabel :: Text, providerCommand :: FilePath, providerPaths :: [FilePath], providerLogin :: Text
- , providerStatus :: [String], providerRun :: [Text], providerEffort :: [Text], providerEvents :: EventFormat, providerRecommended :: ModelSelection, providerModels :: [ProviderModel] }
+ , providerStatus :: [String], providerRun :: [Text], providerEffort :: [Text], providerEvents :: EventFormat
+ , providerRecommended :: ModelSelection, providerModels :: [ProviderModel] }
 instance FromJSON Provider where
  parseJSON = withObject "Provider" $ \o -> Provider <$> (ProviderId <$> o .: "id") <*> o .: "name" <*> o .: "binary" <*> o .: "paths" <*> o .: "login"
   <*> o .: "status" <*> o .: "run" <*> o .: "effort" <*> o .: "events" <*> o .: "recommended" <*> o .: "models"

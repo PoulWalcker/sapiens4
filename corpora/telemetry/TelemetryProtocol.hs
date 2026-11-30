@@ -25,7 +25,8 @@ uuidText ident = maybe (fail "Expected a UUID") (pure . UUID.toText) (UUID.fromT
 
 boundedObject :: Value -> Parser Object
 boundedObject = withObject "bounded object" $ \o -> do
- unless (KM.size o <= objectFieldLimit && all (\k -> let t=K.toText k in not (T.null t) && T.length t<=fieldNameLimit) (KM.keys o)) (fail "Too many fields or invalid field name")
+ let validName k = let t=K.toText k in not (T.null t) && T.length t<=fieldNameLimit
+ unless (KM.size o <= objectFieldLimit && all validName (KM.keys o)) (fail "Too many fields or invalid field name")
  pure o
 
 envelope :: Value -> Parser (Text, Object, [Object])

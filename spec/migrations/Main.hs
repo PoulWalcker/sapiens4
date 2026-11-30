@@ -41,10 +41,12 @@ main = do
     TypedFiles.readValue (root </> "storage.json") Null >>= L.putStrLn . encode
   ["history",path] -> bracket (A.openStore path) A.closeStore (A.history >=> L.putStrLn . encode)
   ["corpora",root] -> dumpNew (Migrations.openCorpora root)
-  ["corpora02",root] -> dump (Migrations.openPreviousVersioned A.defaultOptions (root </> "corpora.lmdb") (root </> "corpora.sqlite3") (Upgrade.corpora root) (Upgrade.corporaFingerprint root) Lifecycle.corpora)
+  ["corpora02",root] -> dump (Migrations.openPreviousVersioned A.defaultOptions (root </> "corpora.lmdb") (root </> "corpora.sqlite3")
+   (Upgrade.corpora root) (Upgrade.corporaFingerprint root) Lifecycle.corpora)
   ["relay02",path] -> do
    let source=replaceExtension path "sqlite3";target=replaceExtension path "lmdb"
-   dump (Migrations.openPreviousVersioned A.defaultOptions {A.historyPolicy=A.CurrentOnly} target source (Upgrade.relay source) (Upgrade.relayFingerprint source) Lifecycle.relay)
+   dump (Migrations.openPreviousVersioned A.defaultOptions {A.historyPolicy=A.CurrentOnly} target source
+    (Upgrade.relay source) (Upgrade.relayFingerprint source) Lifecycle.relay)
   ["raw",path] -> dumpNew (K.openStore path)
   ["prior-history",path] -> Convert.readPriorHistory path >>= L.putStrLn . encode
   ["history03",path] -> bracket (K.openStore path) K.closeStore (K.history >=> L.putStrLn . encode)

@@ -109,7 +109,9 @@ preferences messages = do
   notifications <- Ref.read messages
   emit "sapiens-preferences-resume" D.null
   resumed <- not <<< D.flag <$> property (Selector "html") "inert"
-  check "Snapshot and input suspension" (keptWithoutSnapshot && not (A.elem "s4.workspace.stale" keys || A.elem "s4.active" keys) && D.flag inert && resumed) true
+  let snapshotKept = A.elem "s4.workspace.stale" keys || A.elem "s4.active" keys
+      suspended = D.flag inert && resumed
+  check "Snapshot and input suspension" (keptWithoutSnapshot && not snapshotKept && suspended) true
   let snapshots = A.filter (_ /= D.null) $ map (D.get "preferencesFlush") notifications
   check "Flush snapshot" (A.last snapshots) $ Just $ D.json {nonce:"flush-nonce",values:{"sapi-color-theme":"dark","s4.workspace.saved":"draft"}}
 
@@ -147,7 +149,9 @@ sound = do
       connection = {connect: idle,disconnect: idle}
       port = {onmessage:D.null}
       node = {port,connect:idle,disconnect:idle}
-      context = {sampleRate:48000.0,audioWorklet:{addModule:fromAff $ pure unit},createMediaStreamSource:(pure connection :: Effect _),close:fromAff $ liftEffect $ Ref.modify_ (_ + 1) closed}
+      context =
+        { sampleRate:48000.0, audioWorklet:{addModule:fromAff $ pure unit}
+        , createMediaStreamSource:(pure connection :: Effect _), close:fromAff $ liftEffect $ Ref.modify_ (_ + 1) closed }
       microphone = fromAff $ pure {getTracks:(pure [{stop:Ref.modify_ (_ + 1) stopped}] :: Effect _)}
   mock media "getUserMedia" microphone $ mock w "AudioContext" (mkEffectFn1 \(_ :: Json) -> pure context) $
     mock w "AudioWorkletNode" (mkEffectFn2 \(_ :: Json) (_ :: String) -> pure node) do
@@ -210,7 +214,8 @@ observe messages = do
     case D.arr markup of
       [paragraph] -> do
         fields "Paragraph" paragraph $ D.json {tag:"p",attrs:{id:"one"},text:"hello café"}
-        check "Child markup" (D.get "children" paragraph) $ D.array [D.json {text:"hello "},D.json {tag:"strong",attrs:D.empty,text:"café",children:[D.json {text:"café"}],source:"<strong>café</strong>"},D.empty]
+        let strong = D.json {tag:"strong",attrs:D.empty,text:"café",children:[D.json {text:"café"}],source:"<strong>café</strong>"}
+        check "Child markup" (D.get "children" paragraph) $ D.array [D.json {text:"hello "},strong,D.empty]
       _ -> E.throw "Expected one paragraph"
   prompted <- liftEffect $ Ref.new 0
   stop <- liftEffect $ N.subscribe (N.EventSource "window") "beforeinstallprompt" $ const $ pure unit
@@ -258,8 +263,10 @@ verify = do
   let alice = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo="
       bob = "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os="
       nonce = "aWlu6VW2K3PNYr2odfxz1oIZ4ANregs3"
-      plaintext = "vgdfxTyB8tXPFBMW6+sMe1IoxSpMYsvUS2aEm2QkT/zl7LqvM711GhrHKNRebGEpbNw8ASM1YfQdtmzOMUrbMQ476CUMRvBtzuo6f6E0gFfi9lVq1rExigJKg48hrx/eBIl360j1n/1JJMocYJAuUvCgibx2iXBA4IL5N3Y4SGReBwU="
-      ciphertext = "8//HcD+UAOUqfftLPTMF2Y6ZO59IaBJzwpZQujL8ds5IMy6nFk2WpEdvuMUxoRhqwN/BfJjc6HtNp/AR7EjJcnHSwg+bko/iJw1vuGPVFzi0ju7jFKfMirkyFkVI5SaukCJDaFF6z+q9a7NzK8Dp2pmDK2HKAbbeViRKnojV+bN5c/YipD0UplmbH2VMtFp041Wl"
+      plaintext = "vgdfxTyB8tXPFBMW6+sMe1IoxSpMYsvUS2aEm2QkT/zl7LqvM711GhrHKNRebGEpbNw8ASM1YfQdtmzOMUrbMQ476CUMRvBtzuo6f6E0"
+        <> "gFfi9lVq1rExigJKg48hrx/eBIl360j1n/1JJMocYJAuUvCgibx2iXBA4IL5N3Y4SGReBwU="
+      ciphertext = "8//HcD+UAOUqfftLPTMF2Y6ZO59IaBJzwpZQujL8ds5IMy6nFk2WpEdvuMUxoRhqwN/BfJjc6HtNp/AR7EjJcnHSwg+bko/iJw1vuGPVFzi0"
+        <> "ju7jFKfMirkyFkVI5SaukCJDaFF6z+q9a7NzK8Dp2pmDK2HKAbbeViRKnojV+bN5c/YipD0UplmbH2VMtFp041Wl"
       a = Crypto.publicKey alice
       b = Crypto.publicKey bob
       open frame = Crypto.perform "open" $ D.json {secret:bob,peer:a,frame}
@@ -309,7 +316,8 @@ cryptoRequest input = case D.s "operation" input of
     nonce <- Crypto.randomBytes 24
     id <- N.uuid
     now <- N.now
-    let body = D.merge (D.get "body" input) $ D.json {v: "sapiens-remote-box-v1", room: D.s "room" config, direction: "phone-to-desktop", id, expires: now / 1000.0 + 300.0}
+    let envelope = {v: "sapiens-remote-box-v1", room: D.s "room" config, direction: "phone-to-desktop", id, expires: now / 1000.0 + 300.0}
+        body = D.merge (D.get "body" input) $ D.json envelope
     pure $ D.json {sender: D.s "public" config, nonce, ciphertext: Crypto.box (D.encode body) {nonce, peer: D.s "desktop" config, secret: D.s "private" config}}
   "response" -> do
     let config = D.get "config" input
@@ -340,10 +348,13 @@ setup messages action = do
     "setup" -> property (Selector "main") "hidden" >>= flip (check "Visible setup") (D.bool false)
     "picked" -> property (Selector "#storage-directory") "textContent" >>= flip (check "Folder label") (D.text "…/Ada/Sapiens")
     "error" -> property (Selector "#error") "textContent" >>= flip (check "Storage recovery") (D.text "Try another folder")
-    "submitted" -> check "Setup submission" submissions [D.json {storage:"existing",directory:"C:\\Users\\Ada\\Sapiens",terms_accepted:true,terms_version:"terms-v1"}]
+    "submitted" ->
+      check "Setup submission" submissions
+        [D.json {storage:"existing",directory:"C:\\Users\\Ada\\Sapiens",terms_accepted:true,terms_version:"terms-v1"}]
     "legal" -> do
       check "Consent gating" (A.length submissions) 1
-      fields "Legal request" (fromMaybe D.null $ A.last notifications) $ D.json {storage:"document",document:"privacy-policy",terms_accepted:false,terms_version:"terms-v1"}
+      fields "Legal request" (fromMaybe D.null $ A.last notifications) $
+        D.json {storage:"document",document:"privacy-policy",terms_accepted:false,terms_version:"terms-v1"}
     _ -> pure unit
   pure $ D.bool true
 

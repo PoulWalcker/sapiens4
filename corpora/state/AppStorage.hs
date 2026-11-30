@@ -1,4 +1,6 @@
-module AppStorage (Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit,getValue,putValue,deleteValue,values,recordsAt,KeyRange(..),rangeValues,getOfflineValue) where
+module AppStorage
+ ( Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit
+ , getValue,putValue,deleteValue,values,recordsAt,KeyRange(..),rangeValues,getOfflineValue ) where
 import Data.Maybe (maybeToList)
 import Append4.KV (Store,Options(..),HistoryPolicy(..),defaultOptions,openStore,openStoreWith,closeStore,transaction,afterCommit)
 import qualified Append4.KV as K

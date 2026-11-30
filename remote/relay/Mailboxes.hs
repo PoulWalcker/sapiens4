@@ -95,13 +95,17 @@ transact store method parts (Access bearer admin) body beta = A.transaction stor
    void (unb64 (get body "public_key") (Just 32))
    existing <- row store ("corpora/"<>text address)
    live <- row store ("rooms/"<>at existing "room")
-   require (not beta || live==Null || (get live "expires"/=Null && expiry (get live "expires")<=time)) 409 "Revoke the existing pairing before creating another"
+   let expired = get live "expires"/=Null && expiry (get live "expires")<=time
+   require (not beta || live==Null || expired) 409 "Revoke the existing pairing before creating another"
    require (existing==Null || at existing "identity"==at body "corpora_id") 409 "CORPORA ID collision"
   room <- token
   desktop <- token
   phone <- token
   putRow store (RowKey "rooms" room) (obj [("id",str room),("desktop",str (hashText desktop)),("phone",str (hashText phone)),("expires",toJSON (time+604800))])
-  when (address/=Null) $ putRow store (RowKey "corpora" (text address)) (obj [("identity",get body "corpora_id"),("room",str room),("public_key",get body "public_key"),("expires",toJSON (time+fromIntegral pairingTTL))])
+  let claim = obj
+       [ ("identity",get body "corpora_id"),("room",str room),("public_key",get body "public_key")
+       , ("expires",toJSON (time+fromIntegral pairingTTL)) ]
+  when (address/=Null) $ putRow store (RowKey "corpora" (text address)) claim
   pure (obj [("room",str room),("desktop",str desktop),("phone",str phone)])
  else do
   require (length parts>=3 && take 2 parts==["api","rooms"]) 404 "Not found"
@@ -126,7 +130,9 @@ transact store method parts (Access bearer admin) body beta = A.transaction stor
     removeRoom store room
     updateAddress
     pure (obj [("deleted",Bool True)])
-   (["messages"],"GET") -> pure (obj [("messages",arr (mailboxBatch (take 20 (sortOn (int . (`get` "id")) (filter ((==role) . (`at` "recipient")) messages)))))])
+   (["messages"],"GET") -> do
+    let mine = filter ((==role) . (`at` "recipient")) messages
+    pure (obj [("messages",arr (mailboxBatch (take 20 (sortOn (int . (`get` "id")) mine))))])
    (["messages"],"POST") -> do
     require (sort (keys body)==["ciphertext","nonce","sender"]) 400 "Expected an encrypted frame"
     void (unb64 (get body "sender") (Just 32))
@@ -136,10 +142,12 @@ transact store method parts (Access bearer admin) body beta = A.transaction stor
     require (length messages<100 && sum (map (T.length . jsonText . (`get` "frame")) messages)+T.length (jsonText body)<=48000000) 429 "Mailbox full"
     identity <- (+1) . int <$> row store "sequence"
     A.putValue store "sequence" (num identity)
-    putRow store (RowKey "messages" (messageIdentity room (num identity))) (obj [("id",num identity),("room",str room),("recipient",str recipient),("frame",body),("expires",toJSON (time+86400))])
+    let message = obj [("id",num identity),("room",str room),("recipient",str recipient),("frame",body),("expires",toJSON (time+86400))]
+    putRow store (RowKey "messages" (messageIdentity room (num identity))) message
     pure (obj [("id",num identity)])
    (["messages",identity],"DELETE") -> do
-    require (not (T.null identity) && T.length identity<=20 && T.all (\c -> c>='0' && c<='9') identity) 400 "Invalid message ID"
+    let digits = T.all (\c -> c>='0' && c<='9') identity
+    require (not (T.null identity) && T.length identity<=20 && digits) 400 "Invalid message ID"
     let key = room<>"/"<>T.justifyRight 20 '0' identity
     message <- row store ("messages/"<>key)
     when (at message "room"==room && at message "recipient"==role) (removeRow store (RowKey "messages" key))
@@ -157,7 +165,10 @@ hashText = hash . Data.Text.Encoding.encodeUtf8
 lookupAddress :: A.Store -> Text -> IO Value
 lookupAddress store address = A.transaction store $ do
  let suffix=T.drop 6 address
- require (T.isPrefixOf "sapi4_" address && T.length suffix==9 && T.all (\c -> c>='a' && c<='z') (T.take 3 suffix<>T.drop 6 suffix) && T.all (\c -> c>='0' && c<='9') (T.take 3 (T.drop 3 suffix))) 400 "Use an ID like sapi4_abc123qwe."
+ let letters = T.all (\c -> c>='a' && c<='z') (T.take 3 suffix<>T.drop 6 suffix)
+     digits = T.all (\c -> c>='0' && c<='9') (T.take 3 (T.drop 3 suffix))
+     shaped = T.isPrefixOf "sapi4_" address && T.length suffix==9
+ require (shaped && letters && digits) 400 "Use an ID like sapi4_abc123qwe."
  time <- seconds
  saved <- row store ("corpora/"<>address)
  room <- row store ("rooms/"<>at saved "room")

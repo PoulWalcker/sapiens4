@@ -37,7 +37,10 @@ savedDataDirectory = do
  if not exists then pure Nothing else do
   value <- TypedFiles.readValue path Null
   case value of
-   Object fields | Just (Number 1) <- K.lookup "version" fields, Just (String folder) <- K.lookup "directory" fields, isAbsolute (T.unpack folder) -> Just <$> externalStoragePath (T.unpack folder)
+   Object fields
+    | Just (Number 1) <- K.lookup "version" fields
+    , Just (String folder) <- K.lookup "directory" fields
+    , isAbsolute (T.unpack folder) -> Just <$> externalStoragePath (T.unpack folder)
    _ -> ioError (userError "Saved storage settings are incompatible. Choose your data directory again.")
 
 startupDataDirectory :: Maybe FilePath -> IO (Maybe FilePath)
@@ -196,14 +199,16 @@ validateDataRoot choice root = do
  unless exists $ storageError "This data directory is unavailable."
  names <- filter (/=hostLock) <$> listDirectory root
  forM_ knownEntries $ \name -> void (containedPath root (root </> name))
- when ("corpora.append4" `elem` names && not (any (`elem` names) ["corpora.lmdb","corpora.sqlite3"])) $ storageError "Unreleased Append4 journal format has no registered migration; originals retained."
+ let unreleasedJournal = "corpora.append4" `elem` names && not (any (`elem` names) ["corpora.lmdb","corpora.sqlite3"])
+ when unreleasedJournal $ storageError "Unreleased Append4 journal format has no registered migration; originals retained."
  pending <- doesDirectoryExist (initializingDirectory root)
  when pending $ do
   void (containedPath root (initializingDirectory root))
   contents <- listDirectory (initializingDirectory root)
   let allowed name = name `elem` initializingEntries || any (`isPrefixOf` name) [".writing-",".typed-writing-"]
   unless (null contents && all allowed names) $ storageError "Unexpected files in an unfinished data directory."
- let creating = null names || pending || choice==CreateCorpora && names==["corpora-identity.json"]
+ let identityOnly = choice==CreateCorpora && names==["corpora-identity.json"]
+     creating = null names || pending || identityOnly
  when (choice==StartNew && not creating) $ storageError "Start fresh requires an empty data directory."
  unless creating $ do
   unless ("corpora-identity.json" `elem` names && any (`elem` names) ["corpora.lmdb","corpora.sqlite3"]) $ storageError "Incomplete Append4 data directory."

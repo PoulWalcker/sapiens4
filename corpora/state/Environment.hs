@@ -21,7 +21,11 @@ import System.Timeout (timeout)
 import TelemetryModel
 
 nativeOS :: ClientOS
-nativeOS = case os of "darwin" -> MacOS; "mingw32" -> Windows; "linux" -> Linux; _ -> UnknownOS
+nativeOS = case os of
+ "darwin" -> MacOS
+ "mingw32" -> Windows
+ "linux" -> Linux
+ _ -> UnknownOS
 
 newtype EnvironmentId = EnvironmentId Text deriving (Eq, Show)
 instance ToJSON EnvironmentId where
@@ -51,7 +55,9 @@ deriveDevice :: DeviceSource -> Text -> Maybe DeviceIdentity
 deriveDevice source input = do
  normalized <- if source==LinuxMachineID then Just (T.toLower (T.strip input))
   else T.filter (/='-') . UUID.toText <$> UUID.fromText (T.strip input)
- if T.length normalized/=32 || not (T.all isHexDigit normalized) || T.all (=='0') normalized || T.all (=='f') normalized then Nothing
+ let wellFormed = T.length normalized==32 && T.all isHexDigit normalized
+     placeholder = T.all (=='0') normalized || T.all (=='f') normalized
+ if not wellFormed || placeholder then Nothing
  else let digest = hmac (TE.encodeUtf8 normalized) (deviceNamespace<>TE.encodeUtf8 (deviceSourceName source))
           hex byte = let value=showHex byte "" in if length value==1 then '0':value else value
       in Just (DeviceIdentity source (T.pack (concatMap hex (B.unpack digest))))
@@ -80,7 +86,8 @@ readNativeDevice = do
         _ -> Nothing
    pure (output >>= listToMaybe . mapMaybe extract . T.lines >>= deriveDevice MacPlatformUUID)
   "mingw32" -> do
-   output <- command "powershell.exe" ["-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; (Get-CimInstance -ClassName Win32_ComputerSystemProduct -Property UUID).UUID"]
+   let query = "$ErrorActionPreference='Stop'; (Get-CimInstance -ClassName Win32_ComputerSystemProduct -Property UUID).UUID"
+   output <- command "powershell.exe" ["-NoProfile","-NonInteractive","-Command",query]
    pure (output >>= deriveDevice WindowsSMBIOSUUID)
   "linux" -> either (const Nothing) (deriveDevice LinuxMachineID) . TE.decodeUtf8' <$> B.readFile "/etc/machine-id"
   _ -> pure Nothing

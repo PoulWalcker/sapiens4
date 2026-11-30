@@ -176,7 +176,9 @@ registryCreate registry input = do
   let selected = localRegistry child
       service = registryService selected
       bridge = registryBridge selected
-  locked service $ saveValue service "corpora-settings" $ obj [("name",str $ T.strip name),("scope",str $ T.strip $ text scope),("device",get mainIdentity "device"),("status",str "paused"),("revision",num 1),("operations",empty)]
+  locked service $ saveValue service "corpora-settings" $ obj
+   [ ("name",str $ T.strip name),("scope",str $ T.strip $ text scope),("device",get mainIdentity "device")
+   , ("status",str "paused"),("revision",num 1),("operations",empty) ]
   metadata <- Service.corporaIdentity service
   registryLock registry $ mask_ $ do
    ownRelay <- savedRelay bridge
@@ -243,7 +245,8 @@ beginPair registry input = do
         saved <- readIORef (registrySaved registry)
         opened <- readIORef (registryLocals registry)
         let corporaId = at corpora "id"
-        require (corporaId /= serviceCorporaId (registryService registry) && M.notMember corporaId opened && str corporaId `notElem` items saved "locals") 409 "This corpora is already available locally"
+        let elsewhere = corporaId /= serviceCorporaId (registryService registry) && M.notMember corporaId opened
+        require (elsewhere && str corporaId `notElem` items saved "locals") 409 "This corpora is already available locally"
         configValue <- readMVar (clientConfig client)
         writeIORef (registrySaved registry) $ put "remotes" (put corporaId configValue $ get saved "remotes") saved
         saveRegistry registry
@@ -376,7 +379,8 @@ queueRelayCleanup registry = do
  entries <- forM (get identity "id":items saved "locals") $ \key -> do
   selected <- local registry (text key)
   config <- loadValue (registryService selected) "local/device" Null
-  pure $ if all (has config) ["relay","room","token"] then Just (obj [("relay",get config "relay"),("room",get config "room"),("token",get config "token"),("corpora_id",key)]) else Nothing
+  let connection = obj [("relay",get config "relay"),("room",get config "room"),("token",get config "token"),("corpora_id",key)]
+  pure $ if all (has config) ["relay","room","token"] then Just connection else Nothing
  writeIORef (registrySaved registry) $ put "relay_cleanup" (arr $ nub $ items saved "relay_cleanup" ++ catMaybes entries) saved
 
 cleanupRelays :: (IO () -> IO ()) -> Registry -> Maybe Text -> Maybe Text -> IO ()
@@ -410,7 +414,8 @@ startRegistry registry = modifyMVar_ (registryCleanup registry) $ \old -> do
  running <- maybe (pure False) (fmap isNothing . poll) old
  closed <- readIORef (registryClosed registry)
  saved <- readIORef (registrySaved registry)
- if running || closed || null (items saved "relay_cleanup") then pure old
+ let idle = running || closed || null (items saved "relay_cleanup")
+ if idle then pure old
  else Just <$> async (cleanupRelays (registryLock registry) registry Nothing Nothing)
 
 prepareRegistry :: Registry -> IO ()

@@ -23,7 +23,9 @@ import System.Environment
 
 
 data ClientTransport = Disconnected | Connected Text SocketClient
-data Client = Client { clientCrypto :: BrowserCrypto, clientConfig :: MVar Value, clientSocket :: MVar ClientTransport, clientGuard :: MVar (), clientRevoked :: IORef Bool, clientTelemetry :: Maybe Telemetry.Telemetry }
+data Client = Client
+ { clientCrypto :: BrowserCrypto, clientConfig :: MVar Value, clientSocket :: MVar ClientTransport
+ , clientGuard :: MVar (), clientRevoked :: IORef Bool, clientTelemetry :: Maybe Telemetry.Telemetry }
 newClient :: BrowserCrypto -> Value -> IO Client
 newClient browser config = Client browser <$> newMVar config <*> newMVar Disconnected <*> newMVar () <*> newIORef False <*> pure Nothing
 closeClient :: Client -> IO ()
@@ -46,13 +48,16 @@ exchange c payload duration = withMVar (clientGuard c) $ \_ -> do
  hostname <- maybe "" T.pack <$> lookupEnv "HOSTNAME"
  outgoing <- case (at payload "method",T.splitOn "/" (T.takeWhile (/='?') (at payload "path"))) of
   ("POST",["","api","agents",_,"messages"]) -> do
-   source <- maybe (pure Nothing) (\reporter -> Telemetry.localClientContext reporter (TelemetryWire.parseClientContext (get (get payload "data") "client_context"))) (clientTelemetry c)
+   let requested = TelemetryWire.parseClientContext (get (get payload "data") "client_context")
+   source <- maybe (pure Nothing) (\reporter -> Telemetry.localClientContext reporter requested) (clientTelemetry c)
    pure (put "data" (put "client_context" (TelemetryWire.clientContextValue source) (get payload "data")) payload)
   _ -> pure payload
  let pairing = payloadKind payload==PairKind
  context <- if pairing then maybe (pure Nothing) Telemetry.nativeClientContext (clientTelemetry c) else pure Nothing
- let body = merge (obj ([("id",str ident),("expires",toJSON (time+duration)),("corpora_id",get (get config "corpora") "id"),("connection_id",str connection),
-             ("device_info",obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")])] ++ [("telemetry_context",TelemetryWire.clientContextValue context) | pairing])) outgoing
+ let device = obj [("name",str hostname),("platform",str (T.pack os)),("client",str "Sapiens4 desktop")]
+     envelope = [("id",str ident),("expires",toJSON (time+duration)),("corpora_id",get (get config "corpora") "id")
+                ,("connection_id",str connection),("device_info",device)]
+     body = merge (obj (envelope ++ [("telemetry_context",TelemetryWire.clientContextValue context) | pairing])) outgoing
  frame <- pack (clientCrypto c) (get config "private") (get config "desktop") (at config "room") PhoneToDesktop body
  let transport action = action `catch` \(APIError _ message) -> ioError (userError $ T.unpack message)
      unreachable (errorValue::SomeException) = case fromException errorValue :: Maybe SomeAsyncException of

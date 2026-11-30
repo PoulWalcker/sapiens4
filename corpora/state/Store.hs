@@ -56,7 +56,9 @@ record s owners entity event details suppliedActor suppliedAgency = do
  forM_ (nub (owners ++ [actor | "sapi_" `T.isPrefixOf` actor])) $ \owner -> do
   rows <- loadValue s ("events/"<>owner) []
   let next=1+maximum (0:map (int . (`get` "id")) rows)
-      value=obj [("id",num next),("timestamp",str time),("actor",str actor),("entity",str entity),("event",str event),("agency",toJSON agency),("details",details)]
+      value=obj
+       [ ("id",num next),("timestamp",str time),("actor",str actor),("entity",str entity),("event",str event)
+       , ("agency",toJSON agency),("details",details) ]
   saveValue s ("events/"<>owner) (take 100 (value:rows))
  notifyChange s
 events :: Service -> IO Value
@@ -82,10 +84,12 @@ project s a = do
       status=wireName (projectionStatus p)
   old <- loadValue s ("turns/"<>i) empty
   when (get old "status" /= str status) $
-   record s (projectionOwners p) i ("call."<>status) (obj [("previous",get old "status"),("origin",projectionOrigin p),("error",get turn "error"),("warning",get turn "warning")]) (projectionActor p) (Just (at turn "agency_kind"))
+   let change = obj [("previous",get old "status"),("origin",projectionOrigin p),("error",get turn "error"),("warning",get turn "warning")]
+   in record s (projectionOwners p) i ("call."<>status) change (projectionActor p) (Just (at turn "agency_kind"))
   audit <- readArchive s (ArchiveKey a ("runs/"<>i))
   let output=fromMaybe (get audit "output" `fallback` get old "output") (projectionOutput p)
-  saveValue s ("turns/"<>i) (merge turn (obj [("agent",str a),("status",str status),("output",output),("error",get turn "error" `fallback` get turn "warning")]))
+  let problem = get turn "error" `fallback` get turn "warning"
+  saveValue s ("turns/"<>i) (merge turn (obj [("agent",str a),("status",str status),("output",output),("error",problem)]))
 turns :: Service -> IO [Value]
 turns s = do
  rows <- sortOn (\v -> (at v "created",at v "id")) . map snd <$> A.values (serviceStore s) "turns/"

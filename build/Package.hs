@@ -78,7 +78,9 @@ macho path = do
  link <- pathIsSymbolicLink path
  if not present || link then pure False else withBinaryFile path ReadMode $ \handle -> do
   magic <- B.hGet handle 4
-  pure $ magic `elem` map B.pack [[254,237,250,206],[206,250,237,254],[254,237,250,207],[207,250,237,254],[202,254,186,190],[190,186,254,202],[202,254,186,191],[191,186,254,202]]
+  pure $ magic `elem` map B.pack
+   [[254,237,250,206],[206,250,237,254],[254,237,250,207],[207,250,237,254]
+   ,[202,254,186,190],[190,186,254,202],[202,254,186,191],[191,186,254,202]]
 
 binaries :: FilePath -> IO [FilePath]
 binaries root = files root >>= filterM macho
@@ -102,7 +104,9 @@ loadFields (LoadField command name) input = go "" (map (T.strip . T.pack) $ line
   | otherwise = go current rest
 
 expand :: FilePath -> FilePath -> String -> FilePath
-expand app binary = T.unpack . T.replace "@executable_path" (T.pack $ app</>"Contents/MacOS") . T.replace "@loader_path" (T.pack $ takeDirectory binary) . T.pack
+expand app binary =
+ T.unpack . T.replace "@executable_path" (T.pack $ app</>"Contents/MacOS")
+  . T.replace "@loader_path" (T.pack $ takeDirectory binary) . T.pack
 
 systemDependency :: FilePath -> Bool
 systemDependency path = any (`isPrefixOf` path) ["/usr/lib/","/System/Library/"]
@@ -136,7 +140,9 @@ relocate input = do
           Just suffix -> [expand app source path</>suffix | path<-loadFields (LoadField "LC_RPATH" "path") commands]
           Nothing -> [expand app source dependency]
      resolved <- firstFile candidates >>= maybe (fail $ "Unresolved non-system dependency "++dependency++" in "++source) canonicalizePath
-     if source==binary && inside app resolved && any (`isPrefixOf` dependency) ["@rpath/","@loader_path/","@executable_path/"] then pure (known,queued) else do
+     let relative = any (`isPrefixOf` dependency) ["@rpath/","@loader_path/","@executable_path/"]
+         selfReference = source==binary && inside app resolved && relative
+     if selfReference then pure (known,queued) else do
       let internal=inside app resolved
           target=if internal then resolved else frameworks</>takeFileName resolved
       present <- exists target
@@ -237,7 +243,8 @@ stage root destination = do
        ["app/shell/AI-LOGOS-LICENSE.txt","corpora/providers.json","corpora/endpoints.json","app/shell/bootstrap.html"
        ,".build/web/setup.js",".build/web/preferences.js",".build/bin/sapiens4"++suffix,"submodules/blindly4/.build/"++blindly]
   forM_ payload $ \path -> copy (root</>path) (destination</>path)
-  when (os=="mingw32") $ forM_ ["AppIcon.ico","AppIconDark.ico"] $ \icon -> copy (root</>"environments/windows"</>icon) (destination</>"environments/windows"</>icon)
+  when (os=="mingw32") $ forM_ ["AppIcon.ico","AppIconDark.ico"] $ \icon ->
+   copy (root</>"environments/windows"</>icon) (destination</>"environments/windows"</>icon)
   writeFile (destination</>"package-manifest.json") "{\"channel\":\"stable\",\"appId\":\"com.sapiens4.desktop\"}\n"
 
 packageMac :: FilePath -> String -> FilePath -> Bool -> IO ()
@@ -256,7 +263,10 @@ packageMac root version outputInput public = do
  when (inside output root) $ fail "Output must not contain the source checkout"
  createDirectoryIfMissing True (takeDirectory output)
  withTemporary (takeDirectory output) $ \temporary -> do
-  let product=temporary</>"product";app=temporary</>"Sapiens4.app";resources=app</>"Contents/Resources";macos=app</>"Contents/MacOS"
+  let product=temporary</>"product"
+      app=temporary</>"Sapiens4.app"
+      resources=app</>"Contents/Resources"
+      macos=app</>"Contents/MacOS"
   createDirectory product
   createDirectoryIfMissing True resources
   createDirectory macos
@@ -277,9 +287,13 @@ packageMac root version outputInput public = do
        , ("CFBundleIconFile","AppIcon")
        , ("LSMinimumSystemVersion","13.0")
        , ("NSMicrophoneUsageDescription","Sapiens4 uses the microphone to record voice messages.") ]
-  writeFile (app</>"Contents/Info.plist") $ "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict>"++
+  writeFile (app</>"Contents/Info.plist") $ "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"++
+   "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"++
+   "<plist version=\"1.0\"><dict>"++
    concat ["<key>"++key++"</key><string>"++value++"</string>" | (key,value)<-plistEntries]++
-   "<key>NSHighResolutionCapable</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict></dict></plist>"
+   "<key>NSHighResolutionCapable</key><true/><key>NSAppTransportSecurity</key><dict>"++
+   "<key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/>"++
+   "</dict></dict></plist>"
   run "plutil" ["-lint",app</>"Contents/Info.plist"]
   relocate app
   audit app

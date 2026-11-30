@@ -78,8 +78,12 @@ onboardingView :: Onboarding -> IO Value
 onboardingView onboarding@(Onboarding root clock _) = do
  configured <- readProviders root
  let providers = providersList configured
- found <- mapConcurrently (\provider -> trackedCheck onboarding (cliStatus clock (P.providerBinary provider) getEnvironment (providerStatus provider))) providers
- pure (obj [("providers",arr ([obj [("id",str (providerName (providerId provider))),("name",str (providerLabel provider)),("status",str status),("login",str (providerLogin provider))] | (provider,status) <- zip providers found]
+ let probe provider = trackedCheck onboarding (cliStatus clock (P.providerBinary provider) getEnvironment (providerStatus provider))
+     entry provider status = obj
+      [ ("id",str (providerName (providerId provider))),("name",str (providerLabel provider)),("status",str status)
+      , ("login",str (providerLogin provider)) ]
+ found <- mapConcurrently probe providers
+ pure (obj [("providers",arr ([entry provider status | (provider,status) <- zip providers found]
   ++ [obj [("id",str key),("name",str name),("status",str "coming_soon")] | (key,name) <- M.toList (providersUpcoming configured)]))])
 
 computerView :: Onboarding -> IO Value

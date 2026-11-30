@@ -47,9 +47,10 @@ def Desktop.find (desktop : Desktop) (args : Array String) : IO (Array Json) := 
     catch error =>
       let message := error.toString
       if Platform.isWindows && message.contains "0x80040201" then return none
-      if !Platform.isWindows && !Platform.isOSX &&
-          message.contains "org.freedesktop.DBus.Error.UnknownMethod" &&
-          message.contains "Object does not exist at path" then return none
+      let linux := !Platform.isWindows && !Platform.isOSX
+      let missingObject := message.contains "org.freedesktop.DBus.Error.UnknownMethod" &&
+          message.contains "Object does not exist at path"
+      if linux && missingObject then return none
       throw error
   IO.ofExcept do
     fieldsMatch found (json% {truncated: false})
@@ -83,8 +84,10 @@ def withDesktopConfig (use : FilePath → IO α) : IO α := do
         if ← config.pathExists then IO.FS.removeDirAll config
         return some ()
       catch error =>
-        if error.toString.contains "resource busy" || error.toString.contains "no such file or directory" ||
-            error.toString.contains "directory not empty" then return none
+        let message := error.toString
+        let settling := message.contains "resource busy" || message.contains "no such file or directory" ||
+            message.contains "directory not empty"
+        if settling then return none
         throw error)
 
 def withWindow (executable : FilePath) (arguments : Array String)

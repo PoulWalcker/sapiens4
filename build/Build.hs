@@ -39,7 +39,8 @@ main = do
  createDirectoryIfMissing True (root </> ".build/bin")
  createDirectoryIfMissing True (root </> ".build/domain")
  forM_ targets $ \name -> do
-  source <- trim <$> readProcess "cabal" (["--project-dir="<>root</>"build","--project-file=cabal.project","--builddir="<>build,"list-bin","exe:"<>name]++buildFlags) ""
+  let listing = ["--project-dir="<>root</>"build","--project-file=cabal.project","--builddir="<>build,"list-bin","exe:"<>name]
+  source <- trim <$> readProcess "cabal" (listing++buildFlags) ""
   let destination = root </> (if name=="sapiens-domain" then ".build/domain" else ".build/bin") </> name<>suffix
   copyFile source (destination<>".installing")
   renameFile (destination<>".installing") destination
@@ -50,7 +51,9 @@ main = do
    _ -> fail ("Unsupported Windows architecture: "<>arch)
   -- Windows PowerShell must not inherit PowerShell 7's incompatible modules.
   unsetEnv "PSModulePath"
-  callProcess "powershell" ["-NoProfile","-ExecutionPolicy","Bypass","-File",root</>"environments/windows/webview2.ps1","-Runtime",runtime,"-Destination",root</>".build/bin"]
+  callProcess "powershell"
+   ["-NoProfile","-ExecutionPolicy","Bypass","-File",root</>"environments/windows/webview2.ps1"
+   ,"-Runtime",runtime,"-Destination",root</>".build/bin"]
  callProcess (root </> ".build/bin/sapiens4"<>suffix) ["build-ui"]
 trim :: String -> String
 trim = dropWhileEnd (`elem` "\r\n \t") . dropWhile (`elem` "\r\n \t")

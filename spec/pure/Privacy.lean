@@ -38,7 +38,9 @@ structure LocalWrite where
   deriving DecidableEq, Repr
 
 def LocalWrite.allowed (write : LocalWrite) : Bool :=
-  (write.origin == .absent || write.origin == .local) && write.localHost && write.localIntent && write.jsonBody
+  let sameOrigin := write.origin == .absent || write.origin == .local
+  let localRequest := write.localHost && write.localIntent
+  sameOrigin && localRequest && write.jsonBody
 
 def LocalWrite.cases : List LocalWrite :=
   let origins : List RequestOrigin := [.absent, .local, .foreignSite, .opaque]
@@ -50,7 +52,8 @@ def LocalWrite.cases : List LocalWrite :=
 
 theorem everyLocalWriteIsExercised (write : LocalWrite) : write ∈ LocalWrite.cases := by
   obtain ⟨origin, host, intent, body⟩ := write
-  cases origin <;> cases host <;> cases intent <;> cases body <;> decide
+  cases origin <;> cases host <;>
+    cases intent <;> cases body <;> decide
 
 theorem onlyTwoLocalWritesAreAllowed : LocalWrite.cases.filter LocalWrite.allowed =
     [⟨.absent, true, true, true⟩, ⟨.local, true, true, true⟩] := by decide

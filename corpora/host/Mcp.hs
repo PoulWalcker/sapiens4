@@ -34,13 +34,18 @@ mcpMain withVersion url = bracket Clock.start Clock.stop $ \clock -> do
  loop
 
 rpc :: Value -> Either (Int,Text) Value -> Value
-rpc rid outcome = obj (("jsonrpc",str "2.0") : ("id",rid) : either (\(code,message) -> [("error",obj [("code",num code),("message",str message)])]) (\result -> [("result",result)]) outcome)
+rpc rid outcome = obj (("jsonrpc",str "2.0") : ("id",rid) : either failed succeeded outcome)
+ where
+ failed (code,message) = [("error",obj [("code",num code),("message",str message)])]
+ succeeded result = [("result",result)]
 
 answer :: Endpoint -> Value -> IO (Maybe Value)
 answer endpoint message
  | not (has message "id" && has message "method") = pure Nothing
  | otherwise = Just . rpc (get message "id") <$> case at message "method" of
-  "initialize" -> pure (Right (obj [("protocolVersion",str version),("capabilities",obj [("tools",obj [])]),("serverInfo",obj [("name",str "sapiens4"),("version",str "1")])]))
+  "initialize" -> pure (Right (obj
+   [ ("protocolVersion",str version), ("capabilities",obj [("tools",obj [])])
+   , ("serverInfo",obj [("name",str "sapiens4"),("version",str "1")]) ]))
   "ping" -> pure (Right (obj []))
   "tools/list" -> pure (Right (obj [("tools",arr (map schema tools))]))
   "tools/call" -> Right <$> callTool endpoint (get message "params")
@@ -75,14 +80,18 @@ tools =
     state <- settle (max 0 (min 120 (int (get args "wait"))))
     let own = [select ["id","status","input","output","error","created"] turn | turn <- items state "turns", at turn "agent" == owner]
     pure (arr (drop (length own - limit) own))
- , Tool "send" "Send a message to one Sapi. It starts work and returns the queued turn id; read the reply with chat, using wait to block until it finishes." [corpora,sapi,("text",property "string" "The message")] $ \endpoint args -> do
+ , Tool "send"
+    "Send a message to one Sapi. It starts work and returns the queued turn id; read the reply with chat, using wait to block until it finishes."
+    [corpora,sapi,("text",property "string" "The message")] $ \endpoint args -> do
     owner <- ident args "sapi"
     require (not (T.null (T.strip (at args "text")))) 400 "Provide the message text"
     within endpoint args "POST" ("/api/agents/" <> owner <> "/messages") (Just (obj [("text",get args "text")]))
- , Tool "lifecycle" "Pause or activate one corpora. Pausing stops running work." [corpora,("action",merge (property "string" "pause or activate") (obj [("enum",arr [str "pause",str "activate"])]))] $ \endpoint args -> do
+ , Tool "lifecycle" "Pause or activate one corpora. Pausing stops running work."
+    [corpora,("action",merge (property "string" "pause or activate") (obj [("enum",arr [str "pause",str "activate"])]))] $ \endpoint args -> do
     current <- within endpoint args "GET" "/api/corpora" Nothing
     operation <- newId
-    within endpoint args "PUT" "/api/corpora/lifecycle" (Just (obj [("operation",str operation),("action",get args "action"),("revision",get current "revision")]))
+    let change = obj [("operation",str operation),("action",get args "action"),("revision",get current "revision")]
+    within endpoint args "PUT" "/api/corpora/lifecycle" (Just change)
  ]
  where
  property kind about = obj [("type",str kind),("description",str about)]
@@ -90,7 +99,10 @@ tools =
  sapi = ("sapi",property "string" "Sapi id from the sapis tool")
 
 schema :: Tool -> Value
-schema (Tool name about fields _) = obj [("name",str name),("description",str about),("inputSchema",obj [("type",str "object"),("properties",obj fields),("required",arr [str k | (k,_) <- fields, k `notElem` ["limit","wait"]])])]
+schema (Tool name about fields _) = obj [("name",str name),("description",str about),("inputSchema",input)]
+ where
+ required = arr [str k | (k,_) <- fields, k `notElem` ["limit","wait"]]
+ input = obj [("type",str "object"),("properties",obj fields),("required",required)]
 
 callTool :: Endpoint -> Value -> IO Value
 callTool endpoint params = do
@@ -99,11 +111,17 @@ callTool endpoint params = do
   [] -> failure 400 "Unknown tool") :: IO (Either SomeException Value)
  pure $ case outcome of
   Right value -> content False (jsonText value)
-  Left problem -> content True (maybe ("Sapiens4 host request failed: " <> T.pack (take 300 (displayException problem))) (\(APIError _ reason) -> reason) (fromException problem))
- where content bad body = obj [("content",arr [obj [("type",str "text"),("text",str body)]]),("isError",Bool bad)]
+  Left problem -> content True (maybe (unexpected problem) (\(APIError _ reason) -> reason) (fromException problem))
+ where
+ content bad body = obj [("content",arr [obj [("type",str "text"),("text",str body)]]),("isError",Bool bad)]
+ unexpected problem = "Sapiens4 host request failed: " <> T.pack (take 300 (displayException problem))
 
 ident :: Value -> Text -> IO Text
-ident args key = let value = at args key in require (not (T.null value) && T.all (\c -> isAlphaNum c || c `elem` ("-_" :: String)) value) 400 ("Provide a valid " <> key <> " id") >> pure value
+ident args key = do
+ let value = at args key
+     allowed c = isAlphaNum c || c `elem` ("-_" :: String)
+ require (not (T.null value) && T.all allowed value) 400 ("Provide a valid " <> key <> " id")
+ pure value
 
 within :: Endpoint -> Value -> Method -> Text -> Maybe Value -> IO Value
 within endpoint args method path body = do

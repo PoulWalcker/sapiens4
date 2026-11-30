@@ -13,7 +13,8 @@ withAdmission :: Admission -> Bool -> IO a -> IO (Maybe a)
 withAdmission (Admission state) write action = mask $ \restore -> do
  accepted <- atomically $ do
   (phase, count) <- readTVar state
-  if phase == Open || phase == Preparing && not write
+  let admits = phase == Open || phase == Preparing && not write
+  if admits
    then writeTVar state (phase, count + 1) >> pure True
    else pure False
  if not accepted then pure Nothing else

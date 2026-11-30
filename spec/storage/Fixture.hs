@@ -36,7 +36,9 @@ relayChecks path = do
  bracket (A.openStoreWith config path) A.closeStore $ \store -> do
   time <- seconds
   let room name expires = obj [("id",str name),("desktop",str (M.hashText "desktop-token")),("phone",str (M.hashText "phone-token")),("expires",expires)]
-      message ident owner expires = obj [("id",num ident),("room",str owner),("recipient",str "phone"),("frame",obj [("ciphertext",str "payload")]),("expires",toJSON expires)]
+      message ident owner expires = obj
+       [ ("id",num ident),("room",str owner),("recipient",str "phone")
+       , ("frame",obj [("ciphertext",str "payload")]),("expires",toJSON expires) ]
       saveMessage ident owner expires = M.putRow store (M.RowKey "messages" (M.messageIdentity owner (num ident))) (message ident owner expires)
   A.transaction store $ do
    M.putRow store (M.RowKey "rooms" "expired-room") (room "expired-room" (toJSON (time-1)))

@@ -68,12 +68,16 @@ instance FromJSON ModelSelection where
    provider <- o .: "provider"
    model <- o .: "model"
    effort <- o .: "effort"
-   unless (not (T.null provider) && T.length provider <= 80 && not (T.null model) && T.length model <= 200 && T.length effort <= 80) $ fail "Choose a model and effort"
+   let providerValid = not (T.null provider) && T.length provider <= 80
+       modelValid = not (T.null model) && T.length model <= 200
+   unless (providerValid && modelValid && T.length effort <= 80) $ fail "Choose a model and effort"
    pure (ModelSelection (ProviderId provider) model effort)) value
 instance ToJSON ModelSelection where
  toJSON choice = obj [("provider",str (providerName (selectionProvider choice))),("model",str (selectionModel choice)),("effort",str (selectionEffort choice))]
 
-data Run = Run { runOwner :: AgentId, runId :: RunId, runSlot :: Int, runCancel :: IORef Bool, runProcess :: MVar (Maybe ProcessHandle), runActivity :: IORef Value, runDeadline :: Word64, runModelConfig :: ModelSelection }
+data Run = Run
+ { runOwner :: AgentId, runId :: RunId, runSlot :: Int, runCancel :: IORef Bool, runProcess :: MVar (Maybe ProcessHandle)
+ , runActivity :: IORef Value, runDeadline :: Word64, runModelConfig :: ModelSelection }
 data Service = Service
   { serviceAdmission :: Admission
   , serviceRoot :: FilePath
@@ -218,4 +222,5 @@ currentActor s = do
  fromMaybe ("admin",Nothing) . M.lookup thread <$> readMVar (serviceActors s)
 
 admitted :: Service -> Bool -> IO a -> IO a
-admitted s write action = withAdmission (serviceAdmission s) write action >>= maybe (failure 503 "Application update in progress; work admission is closed") pure
+admitted s write action =
+ withAdmission (serviceAdmission s) write action >>= maybe (failure 503 "Application update in progress; work admission is closed") pure

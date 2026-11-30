@@ -255,7 +255,8 @@ nextBatch telemetry = atomically $ do
  active <- reporting telemetry
  queue <- readTVar (pendingEvents telemetry)
  flush <- readTVar (flushRequested telemetry)
- check (active && not (Seq.null queue) && (Seq.length queue>=batchLimit || flush))
+ let due = Seq.length queue>=batchLimit || flush
+ check (active && not (Seq.null queue) && due)
  let (taken,rest) = Seq.splitAt batchLimit queue
  epoch <- readTVar (consentEpoch telemetry)
  writeTVar (pendingEvents telemetry) rest

@@ -124,7 +124,8 @@ hostMain root args = do
   Nothing -> do
    source <- doesFileExist (root</>"corpora/Main.hs")
    if source then
-    lookupEnv "SAPIENS_DATA_DIR" >>= maybe (pure (root</>".sapiens4")) (\path -> if null path then fail "SAPIENS_DATA_DIR must not be empty" else makeAbsolute path)
+    let explicit path = if null path then fail "SAPIENS_DATA_DIR must not be empty" else makeAbsolute path
+    in lookupEnv "SAPIENS_DATA_DIR" >>= maybe (pure (root</>".sapiens4")) explicit
     else defaultDataDirectory
  void (asset root "/")
  void (asset root "/workspace/app.js")

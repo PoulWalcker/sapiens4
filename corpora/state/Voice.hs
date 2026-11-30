@@ -239,7 +239,10 @@ progressKey (VoiceRecording owner recording) = "voice/"<>owner<>"/"<>recording
 readProgress :: Service -> VoiceRecording -> IO Progress
 readProgress s (VoiceRecording owner recording) = do
  p <- loadValue s (progressKey (VoiceRecording owner recording)) (progressJSON startProgress) >>= decodeValue 500
- require (nextPiece p>=0 && nextPart p>=0 && nextPart p<=maxParts && buffered p>=0 && buffered p<messageLimit && even (buffered p) && (not (finished p) || buffered p==0)) 500 "Voice recording state is damaged"
+ let positions = nextPiece p>=0 && nextPart p>=0 && nextPart p<=maxParts
+     buffer = buffered p>=0 && buffered p<messageLimit && even (buffered p)
+     closed = not (finished p) || buffered p==0
+ require (positions && buffer && closed) 500 "Voice recording state is damaged"
  pure p
 
 recoverVoice :: Service -> IO ()

@@ -18,7 +18,8 @@ main = do
  path <- case args of [file] -> pure file; _ -> fail "Usage: sapiens-telemetry CONFIG.json"
  config <- either fail pure =<< eitherDecodeFileStrict path
  collector <- newCollector config
- let settings = setInstallShutdownHandler installShutdown $ setGracefulShutdownTimeout (Just 5) $ setHost (fromString (bindAddress config)) $ setPort (listenPort config) defaultSettings
+ let listening = setHost (fromString (bindAddress config)) (setPort (listenPort config) defaultSettings)
+     settings = setInstallShutdownHandler installShutdown $ setGracefulShutdownTimeout (Just 5) listening
      flushExpired pulse = when (pulse `mod` flushPulses == 0) $ do
       now <- getPOSIXTime
       flushCollector collector (due config now)

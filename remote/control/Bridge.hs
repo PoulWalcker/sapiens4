@@ -140,7 +140,8 @@ createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
 replyFrame :: Bridge -> Value -> Text -> Value -> IO Value
 replyFrame b config ident value = do
  expires <- (+86390) <$> seconds
- pack (bridgeCrypto b) (get config "private") (get config "peer") (at config "room") DesktopToPhone (obj [("id",str ident),("expires",toJSON expires),("kind",str "response"),("result",value)])
+ let response = obj [("id",str ident),("expires",toJSON expires),("kind",str "response"),("result",value)]
+ pack (bridgeCrypto b) (get config "private") (get config "peer") (at config "room") DesktopToPhone response
 data PairingApproval = PairingApproval { approvedConfig :: Value, approvalRequest :: Text }
 planApproval :: Double -> Value -> Value -> Validation PairingApproval
 planApproval time input config = do
@@ -168,7 +169,8 @@ approvePairing b input = modifyMVar (bridgeConfig b) $ \config -> do
  accept <- replyFrame b paired (approvalRequest approval) (obj [("paired",Bool True),("corpora",identity)])
  let updated = put "accept" accept paired
  saveConfig b updated
- emitTelemetry (bridgeService b) (\corpora -> Telemetry.RemotePaired corpora (TelemetryWire.parseClientContext (get (get config "pending") "telemetry_context")))
+ let context = TelemetryWire.parseClientContext (get (get config "pending") "telemetry_context")
+ emitTelemetry (bridgeService b) (\corpora -> Telemetry.RemotePaired corpora context)
  pure (updated,obj [("approved",Bool True)])
 deleteRoom :: Value -> IO Bool
 deleteRoom config = (request (at config "relay") ("/api/rooms/"<>at config "room") (at config "token") "DELETE" Nothing >> pure True)
@@ -222,7 +224,8 @@ executeRemote b message = do
 executeReply :: Bridge -> Value -> Value -> IO Value
 executeReply b config message = do
  value <- executeRemote b message `catches` [Handler (\(APIError _ err) -> pure (obj [("error",str err)])), Handler (\(errorValue::SomeException) -> rethrowAsync errorValue >> pure (obj [("error",str "Local operation failed; check desktop before sending again")]))]
- replyFrame b config (at message "id") value `catch` \(_::APIError) -> replyFrame b config (at message "id") (obj [("error",str "Response too large; inspect on desktop")])
+ let tooLarge = obj [("error",str "Response too large; inspect on desktop")]
+ replyFrame b config (at message "id") value `catch` \(_::APIError) -> replyFrame b config (at message "id") tooLarge
 data FrameOp = ResumeOp | OtherOp deriving Eq
 
 frameOp :: Value -> FrameOp
@@ -243,7 +246,9 @@ processFrame b config frame = admitted (bridgeService b) True $ do
  else do
   require (at message "kind"=="request" && expiry (get message "expires")<=time+310) 400 "Invalid request"
   identity <- Service.corporaIdentity (bridgeService b)
-  if fallback (get message "corpora_id") (get identity "id") /= get identity "id" then (config,) . Just <$> replyFrame b config (at message "id") (obj [("error",str "This device is connected to a different CORPORA. Pair again.")]) else do
+  let otherCorpora = fallback (get message "corpora_id") (get identity "id") /= get identity "id"
+      mismatch = obj [("error",str "This device is connected to a different CORPORA. Pair again.")]
+  if otherCorpora then (config,) . Just <$> replyFrame b config (at message "id") mismatch else do
    current <- recordConnection b config message
    reply <- if frameOp message==ResumeOp then replyFrame b current (at message "id") (obj [("paired",Bool True),("corpora",identity)])
     else if at message "op"=="api" && at message "method"=="GET" then executeReply b current message
@@ -263,7 +268,8 @@ processFrame b config frame = admitted (bridgeService b) True $ do
            matches = stored==digest || boolean (get saved "legacy") &&
             matchesLegacyReceipt hash (Receipt stored digest) plaintext
        require matches 400 "Request ID was reused"
-       if get saved "reply"==Null then replyFrame b current ident (obj [("error",str "Outcome uncertain after interruption. Check desktop history before sending again.")])
+       let uncertain = obj [("error",str "Outcome uncertain after interruption. Check desktop history before sending again.")]
+       if get saved "reply"==Null then replyFrame b current ident uncertain
         else pure (get saved "reply")
       Nothing -> do
        result <- executeReply b current message

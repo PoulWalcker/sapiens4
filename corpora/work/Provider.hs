@@ -98,7 +98,10 @@ providerFor s config = do
 providersView :: FilePath -> IO Value
 providersView root = do
  configured <- providersList <$> readProviders root
- pure (obj [("providers",arr [obj [("id",str (providerName (providerId provider))),("name",str (providerLabel provider)),("recommended",toJSON (providerRecommended provider)),("models",toJSON (providerModels provider))] | provider <- configured])])
+ let entry provider = obj
+      [ ("id",str (providerName (providerId provider))),("name",str (providerLabel provider))
+      , ("recommended",toJSON (providerRecommended provider)),("models",toJSON (providerModels provider)) ]
+ pure (obj [("providers",arr (map entry configured))])
 
 providerArguments :: Provider -> FilePath -> ModelSelection -> [String]
 providerArguments provider workdir config = concatMap expand (providerRun provider)
@@ -113,7 +116,8 @@ validateModelSettingsDraft s draft = do
  configured <- readProviders (repositoryRoot s)
  forM_ (modelSettingsDefault draft : M.elems (modelSettingsOverrides draft)) $ \choice -> do
   provider <- findProvider configured (selectionProvider choice)
-  model <- maybe (failure 400 "The selected model is not in the current provider catalog.") pure (find ((== selectionModel choice) . modelName) (providerModels provider))
+  let listed = find ((== selectionModel choice) . modelName) (providerModels provider)
+  model <- maybe (failure 400 "The selected model is not in the current provider catalog.") pure listed
   require (T.null (selectionEffort choice) || selectionEffort choice `elem` modelEfforts model) 400 "The selected effort is not supported by this model."
 
 providerBinary :: Provider -> IO (Maybe FilePath)
@@ -136,7 +140,9 @@ providerBinary provider = do
      Left errorValue | Just (_ :: AsyncCancelled) <- fromException errorValue -> throwIO errorValue
      _ -> pure ()
     let version = case result of
-         Right (Just (ExitSuccess,out,_)) -> let (_,_,_,numbers) = out =~ ("([0-9]+)\\.([0-9]+)\\.([0-9]+)" :: String) :: (String,String,String,[String]) in mapMaybe readMaybe numbers
+         Right (Just (ExitSuccess,out,_)) ->
+          let (_,_,_,numbers) = out =~ ("([0-9]+)\\.([0-9]+)\\.([0-9]+)" :: String) :: (String,String,String,[String])
+          in mapMaybe readMaybe numbers
          _ -> [] :: [Int]
     pure (version,p)
    pure (snd <$> listToMaybe (reverse (sortOn id (filter (not . null . fst) versions))))

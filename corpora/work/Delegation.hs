@@ -519,7 +519,8 @@ workTasks s a full = do
  works <- readWorks s
  rows <- forM [w | w <- works,workTracked w,any ((==AgentId a) . callOwner) (workCalls w)] $ \w -> do
   let lastCall=NE.last (workCalls w)
-  decisions <- forM (workItems w "decisions") $ \d -> if full then merge d <$> readArchive s (ArchiveKey (at d "agent") ("decisions/"<>at d "decisionId")) else pure d
+  let archived d = merge d <$> readArchive s (ArchiveKey (at d "agent") ("decisions/"<>at d "decisionId"))
+  decisions <- forM (workItems w "decisions") $ \d -> if full then archived d else pure d
   pure $ mergeFields [("execution",obj [("state",toJSON (callState lastCall)),("owner",toJSON (callOwner lastCall)),("currentCall",toJSON (callIdentity lastCall)),("attempt",callField lastCall "attempt")]),("decisions",arr decisions)] (select ["task","workloadId","originalIntent","calls","outcome"] (toJSON w))
  pure (obj [("tasks",arr rows)])
 taskList :: Service -> Text -> IO Value

@@ -41,7 +41,9 @@ import Network.Wai.Handler.Warp
 import qualified Network.Socket as Socket
 
 
-data Host = Host { hostPort :: Int, hostService :: Service, hostStop :: IO (), hostActivate :: IO (), hostBusy :: IO Bool, hostQuiesce :: IO Bool, hostResume :: IO (), hostPrepareReady :: IO () }
+data Host = Host
+ { hostPort :: Int, hostService :: Service, hostStop :: IO (), hostActivate :: IO ()
+ , hostBusy :: IO Bool, hostQuiesce :: IO Bool, hostResume :: IO (), hostPrepareReady :: IO () }
 listenLoopback :: Int -> IO (Socket.Socket,Int)
 listenLoopback port = Socket.withSocketsDo $ do
  sock <- Socket.socket Socket.AF_INET Socket.Stream Socket.defaultProtocol
@@ -81,7 +83,8 @@ startHost consent root port preparing = mask $ \restore -> do
      closeReporter = readIORef reporter >>= mapM_ Telemetry.closeTelemetry
  browser <- newBrowserCrypto clock
  unless preparing startReporter
- (assigned,host) <- restore (openLocal clock gate reporter browser (not preparing) choice root port False) `onException` (closeReporter `finally` Clock.stop clock)
+ (assigned,host) <- restore (openLocal clock gate reporter browser (not preparing) choice root port False)
+  `onException` (closeReporter `finally` Clock.stop clock)
  headless <- newMVar Nothing
  let service = registryService (localRegistry host)
      startBrowser = when (context==Telemetry.Headless) $ modifyMVar_ headless $
@@ -117,7 +120,8 @@ holdOpen pending = do
  WS.withPingThread conn 25 (pure ()) (forever (void (WS.receiveDataMessage conn)))
   `catch` \(_::WS.ConnectionException) -> pure ()
 
-openLocal :: Clock.Clock -> Admission -> IORef (Maybe Telemetry.Telemetry) -> BrowserCrypto -> Bool -> StorageChoice -> FilePath -> Int -> Bool -> IO (Int,LocalHost)
+openLocal :: Clock.Clock -> Admission -> IORef (Maybe Telemetry.Telemetry) -> BrowserCrypto
+ -> Bool -> StorageChoice -> FilePath -> Int -> Bool -> IO (Int,LocalHost)
 openLocal clock gate reporterRef browser startWorkers choice root requested managed = do
  mode <- lookupEnv "SAPIENS_STORAGE_MODE"
  let report phase = when (not managed && maybe False ((/=OtherStorage) . requestedStorage) mode) (putStrLn phase)
@@ -141,7 +145,9 @@ openLocal clock gate reporterRef browser startWorkers choice root requested mana
    shutdown <- newEmptyMVar
    ready <- newEmptyMVar
    let settings = setServerName "Sapiens4" $ setPort port $ setHost "127.0.0.1" $ setGracefulCloseTimeout1 1000 $ setGracefulShutdownTimeout (Just 5) $ setInstallShutdownHandler (putMVar shutdown) $ setBeforeMainLoop (putMVar ready ()) defaultSettings
-   worker <- async $ withAsync (watchSnapshotFiles service) $ \watcher -> link watcher >> runSettingsSocket settings socket (application service bridge (if managed then Nothing else Just registry) onboarding port)
+   let exposed = if managed then Nothing else Just registry
+   worker <- async $ withAsync (watchSnapshotFiles service) $ \watcher ->
+    link watcher >> runSettingsSocket settings socket (application service bridge exposed onboarding port)
    void (race (wait worker) (takeMVar ready))
    heartbeat <- newMVar Nothing
    transcriber <- newMVar (pure ())

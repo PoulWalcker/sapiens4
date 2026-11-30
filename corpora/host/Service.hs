@@ -1,7 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE CPP #-}
-module Service (Service, APIError(..), openService, busyService, prepareService, prepareUpdatedService, startService, closeService, serviceRoot, attachEndpoint, Route(..), dispatch, corporaIdentity) where
+module Service
+ ( Service, APIError(..), openService, busyService, prepareService, prepareUpdatedService, startService
+ , closeService, serviceRoot, attachEndpoint, Route(..), dispatch, corporaIdentity ) where
 
 import Control.Concurrent
 import Admission
@@ -61,7 +63,9 @@ openService clock gate telemetry choice path = do
       exists <- doesFileExist identityPath
       unless exists $ do i<-UUID.toText <$> UUID.nextRandom; writeJSON identityPath (obj [("version",num 1),("corpora_id",str i)])
       identity <- readJSON identityPath empty
-      require (get identity "version"==num 1 && maybe False ((==at identity "corpora_id") . UUID.toText) (UUID.fromText (at identity "corpora_id"))) 409 "Invalid CORPORA identity. Restore corpora-identity.json from backup."
+      let saved = at identity "corpora_id"
+          canonical = maybe False ((==saved) . UUID.toText) (UUID.fromText saved)
+      require (get identity "version"==num 1 && canonical) 409 "Invalid CORPORA identity. Restore corpora-identity.json from backup."
       pure (at identity "corpora_id")
  corporaId <- prepareIdentity `onException` unlockFile lock
  store <- Migrations.openCorpora root `onException` unlockFile lock
@@ -79,7 +83,8 @@ openService clock gate telemetry choice path = do
       subscribers <- newTVarIO 0
       files <- newIORef Set.empty
       voicePieces <- newIORef M.empty
-      let s=Service gate root repo guard lock stopping worker runs lease endpoint pulse actors store clock revision subscribers files voicePieces telemetry corporaId
+      let s=Service gate root repo guard lock stopping worker runs lease endpoint pulse actors store clock
+             revision subscribers files voicePieces telemetry corporaId
       ensureEnvironment s
       A.transaction store $ do
        rows <- DB.agents s
@@ -91,12 +96,15 @@ openService clock gate telemetry choice path = do
        mapM_ (ensureAgent s) agents
        chief <- DB.mainAgent s
        d <- directory s
-       saveDirectory s $ foldl (\dir row -> let a=at row "id"; entry=get dir a in put a (put "parent" (if a==chief then Null else get entry "parent" `fallback` str chief) entry) dir) d agents
+       let parentOf a entry = if a==chief then Null else get entry "parent" `fallback` str chief
+           place dir row = let a=at row "id" in put a (put "parent" (parentOf a (get dir a)) (get dir a)) dir
+       saveDirectory s $ foldl place d agents
        mapM_ (E.recover s . (`at` "id")) agents
        savedPulse <- DB.singleton s DB.SystemPulse
        identityPulse <- if has savedPulse "pulse" then pure (at savedPulse "pulse") else ("pulse_" <>) <$> newId
        cfg <- corporaSettings s
-       writeIORef pulse (obj [("id",str identityPulse),("running",Bool (corporaStatus cfg==Active)),("numbers",merge (obj [(k,num 0) | k<-["bpm120"]]) (get savedPulse "numbers"))])
+       let numbers = merge (obj [(k,num 0) | k<-["bpm120"]]) (get savedPulse "numbers")
+       writeIORef pulse (obj [("id",str identityPulse),("running",Bool (corporaStatus cfg==Active)),("numbers",numbers)])
        recoverVoice s
        D.reconcileWorks s
        GC.reconcileGroups s
@@ -131,8 +139,10 @@ busyService s = locked s $ do
  works <- D.readWorks s
  voices <- busyVoice s
  groups <- GC.hasQueuedGroups s
- pure (voices || groups || not (M.null runs) || any (\t -> at t "status" `elem` ["queued","running","output_pending"]) turns
-       || any (any ((`elem` [D.CallQueued,D.CallRunning]) . D.callState) . D.workCalls) works)
+ let turnBusy t = at t "status" `elem` ["queued","running","output_pending"]
+     workBusy = any ((`elem` [D.CallQueued,D.CallRunning]) . D.callState) . D.workCalls
+     working = not (M.null runs) || any turnBusy turns || any workBusy works
+ pure (voices || groups || working)
 closeService :: Service -> IO ()
 closeService s = do
  already <- atomicModifyIORef' (serviceStopping s) (\old -> (True,old))
@@ -239,8 +249,9 @@ dispatch transport s (Route method target) body = locked s $ do
    maybe (pure (obj [("enabled",Bool False),("available",Bool False)])) (fmap toJSON . Telemetry.consentView) telemetry
   ("POST",["api","telemetry","heartbeat"]) -> json 202 $ do
    telemetry <- readIORef (serviceTelemetry s)
-   forM_ telemetry $ \reporter ->
-    mapM_ (Telemetry.emit reporter . Telemetry.UIHeartbeat) (TelemetryWire.parseHeartbeat (Just (Telemetry.CorporaId (serviceCorporaId s))) (TelemetryWire.parseClientContext d) d)
+   forM_ telemetry $ \reporter -> do
+    let corpora = Just (Telemetry.CorporaId (serviceCorporaId s))
+    mapM_ (Telemetry.emit reporter . Telemetry.UIHeartbeat) (TelemetryWire.parseHeartbeat corpora (TelemetryWire.parseClientContext d) d)
    pure (obj [("accepted",Bool True)])
   ("GET",["api","model-settings"]) -> json 200 (toJSON <$> readModelSettings s)
   ("GET",["api","providers"]) -> json 200 (Provider.providersView (repositoryRoot s))

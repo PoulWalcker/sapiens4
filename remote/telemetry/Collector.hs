@@ -49,7 +49,10 @@ instance FromJSON Config where
    <*> o .:? "flush_columns" .!= defaultFlushColumns
    <*> (realToFrac <$> (o .:? "flush_age_seconds" .!= (realToFrac defaultFlushAge :: Double)))
    <*> (S.fromList <$> o .:? "blocked_installations" .!= []) <*> (S.fromList <$> o .:? "blocked_versions" .!= [])
-  unless (listenPort config>0 && listenPort config<=65535 && flushRows config>=batchLimit && flushBytes config>=requestByteLimit && flushColumns config>=objectFieldLimit && flushAgeSeconds config>0) (fail "Invalid collector limits")
+  let validPort = listenPort config>0 && listenPort config<=65535
+      holdsBatches = flushRows config>=batchLimit && flushBytes config>=requestByteLimit
+      holdsObjects = flushColumns config>=objectFieldLimit && flushAgeSeconds config>0
+  unless (validPort && holdsBatches && holdsObjects) (fail "Invalid collector limits")
   pure config
 
 type Row = Object
@@ -110,7 +113,11 @@ writeRows config rows = do
   removeFile path
 
 due :: Config -> POSIXTime -> Buffer -> Bool
-due config now buffer = bufferedCount buffer>=flushRows config || bufferedBytes buffer>=flushBytes config || maybe False (\started -> now-started>=flushAgeSeconds config) (firstRowAt buffer)
+due config now buffer = rowsFull || bytesFull || aged
+ where
+ rowsFull = bufferedCount buffer>=flushRows config
+ bytesFull = bufferedBytes buffer>=flushBytes config
+ aged = maybe False (\started -> now-started>=flushAgeSeconds config) (firstRowAt buffer)
 
 flushBuffer :: Config -> Buffer -> IO Bool
 flushBuffer config buffer = if bufferedCount buffer==0 then pure True else do
@@ -132,12 +139,15 @@ admit collector now rows = modifyMVar (collectorBuffer collector) $ \prior -> do
      count = length rows
      names = S.unions (map (S.fromList . KM.keys) rows)
      tooLarge = count>flushRows config || bytes>flushBytes config || S.size names>flushColumns config
-     overflow = bufferedCount prior+count>flushRows config || bufferedBytes prior+bytes>flushBytes config || S.size (S.union names (bufferedColumns prior))>flushColumns config
+     overflowRows = bufferedCount prior+count>flushRows config || bufferedBytes prior+bytes>flushBytes config
+     overflow = overflowRows || S.size (S.union names (bufferedColumns prior))>flushColumns config
      flush = flushBuffer config
  ready <- if tooLarge then pure False else if overflow then flush prior else pure True
  if not ready then pure (prior,False) else do
   let base = if overflow then emptyBuffer else prior
-      appended = Buffer (reverse rows ++ bufferedRows base) (bufferedCount base+count) (bufferedBytes base+bytes) (S.union names (bufferedColumns base)) (case firstRowAt base of Nothing -> Just now; value -> value)
+      started = maybe (Just now) Just (firstRowAt base)
+      appended = Buffer (reverse rows ++ bufferedRows base) (bufferedCount base+count) (bufferedBytes base+bytes)
+       (S.union names (bufferedColumns base)) started
   if due config now appended then do
    saved <- flush appended
    pure (if saved then emptyBuffer else appended,True)

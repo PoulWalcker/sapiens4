@@ -20,13 +20,17 @@ filesUnder root = do
  concat <$> mapM (\entry -> let p=root</>entry in doesDirectoryExist p >>= \d -> if d then filesUnder p else pure [p]) entries
 buildUI :: FilePath -> IO ()
 buildUI root = do
- let libs=root</>"build/dependencies"; work=root</>"build/purescript"; output=root</>".build/web"; stamp=output</>"source.sha256"
+ let libs=root</>"build/dependencies"
+     work=root</>"build/purescript"
+     output=root</>".build/web"
+     stamp=output</>"source.sha256"
  source <- filter ((`elem` [".purs",".js"]).takeExtension) <$> filesUnder (root</>"app")
  let inputs = sort source ++ [work</>"spago.yaml",work</>"spago.lock",libs</>"package.json",root</>"build/BuildUI.hs",root</>"build/vendor.cjs"]
  raw <- B.concat <$> mapM (\p -> (TE.encodeUtf8 (T.pack (makeRelative root p)) <>) <$> B.readFile p) inputs
  let fingerprint=hash raw
  saved <- doesFileExist stamp >>= \exists -> if exists then readText stamp else pure ""
- present <- and <$> mapM (doesFileExist . (output</>)) ["app.js","sw.js","guest.js","remote-vendor.js","remote-crypto.js","voice-worklet.js","theme.js","setup.js","preferences.js"]
+ let bundles = ["app.js","sw.js","guest.js","remote-vendor.js","remote-crypto.js","voice-worklet.js","theme.js","setup.js","preferences.js"]
+ present <- and <$> mapM (doesFileExist . (output</>)) bundles
  unless (saved==fingerprint && present) $ do
   version <- readProcess "node" ["--version"] ""
   let components = map (reads . T.unpack) (T.splitOn "." (T.drop 1 (T.strip (T.pack version)))) :: [[(Int,String)]]
