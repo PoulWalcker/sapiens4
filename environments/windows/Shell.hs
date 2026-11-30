@@ -469,6 +469,7 @@ desktopSession memory probe args host configRoot = do
                             offer <- Update.updateOffer
                             post $ reportUpdate offer
                           String "start" -> beginUpdate hwnd
+                          String other -> hPutStrLn stderr ("Ignoring unknown update command: " ++ T.unpack other)
                           _ -> pure ()
                         applyWindowTheme hwnd light dark lastTheme message
                         case field "clientPreferences" message of

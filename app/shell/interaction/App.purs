@@ -126,7 +126,7 @@ handle runtime input = session input
         liftEffect $ Ref.write {at:now,host} runtime.telemetryChecked
         E.attempt (if M.remote m then E.api runtime m "/api/telemetry" "GET" D.null else C.json "/api/host/telemetry" "GET" D.null) \result -> do
           case result of
-            Left _ -> pure unit
+            Left failure -> H.modify_ _ {telemetryError=message failure}
             Right value ->
               H.modify_ _ {telemetryEnabled=D.b "enabled" value,telemetryInterval=D.n "heartbeat_interval_ms" value,telemetryError=D.s "error" value}
           telemetryHeartbeat

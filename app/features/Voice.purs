@@ -203,7 +203,7 @@ retryTranscript :: Ctx -> String -> E.UI Unit
 retryTranscript ctx id = do
   m <- H.get
   let owner = m.selected
-      path = M.ownerPath m <> "/attachments/" <> id <> "/transcribe"
+      path = M.ownerPath m <> "/attachments/" <> B.encodeURI id <> "/transcribe"
   E.attempt (E.api ctx.runtime m path "POST" (D.json {})) \result -> E.inEpoch m.epoch \_ -> case result of
     Left err -> E.notify ("Could not retry the transcription: " <> message err)
     Right reply -> do

@@ -820,7 +820,7 @@ handleUpdate application command = unless (fixture application) $ case command o
         offer <- Update.updateOffer
         post application $ reportUpdate application offer
     "start" -> beginUpdate application
-    _ -> pure ()
+    other -> hPutStrLn stderr ("Ignoring unknown update command: " ++ T.unpack other)
 
 beginUpdate :: Application -> IO ()
 beginUpdate application = do
