@@ -236,15 +236,20 @@ watchSnapshotFiles s = do
        when (old/=current) (notifyChange s)
  bracket (Clock.subscribe (serviceClock s) sample) cancel wait
 
+updatePulses :: Integer
+updatePulses = 120
+
 updatesSocket :: Service -> WS.ServerApp
 updatesSocket s pending = do
  conn <- WS.acceptRequest pending
  let count f = atomically (modifyTVar' (updateSubscribers s) f)
-     send previous = do
-      atomically $ readTVar (serviceRevision s) >>= STM.check . (/= previous)
+     changed previous = atomically $ readTVar (serviceRevision s) >>= STM.check . (/= previous)
+     pulse previous = WS.sendTextData conn (encode (obj [("pulse",Bool True)])) >> send previous
+     publish () = do
       revision <- readTVarIO (serviceRevision s)
       WS.sendTextData conn (encode revision)
       send revision
+     send previous = Clock.within (serviceClock s) updatePulses (changed previous) >>= maybe (pulse previous) publish
  bracket_ (count (+1)) (count (subtract 1)) $ WS.withPingThread conn 25 (pure ()) $
   race_ (send (-1)) (void (WS.receiveDataMessage conn))
 

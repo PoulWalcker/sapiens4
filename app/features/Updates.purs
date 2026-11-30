@@ -2,7 +2,6 @@ module Sapiens.Updates (Updates, Freshness(..), events, create, stop, connect, g
 
 import Prelude
 import Data.Argonaut.Core (toNumber)
-import Data.Foldable (traverse_)
 import Data.Maybe (Maybe(..), maybe)
 import Effect (Effect)
 import Effect.Aff (Milliseconds(..), delay, launchAff_)
@@ -84,6 +83,10 @@ connect (Updates updates) address = do
               Ref.write (s {connection=Connected socket (Just next)}) updates.feed
               HS.notify updates.wake unit
           _ -> pure unit
+        tick = current \s -> case s.connection of
+          Connected _ _ -> HS.notify updates.wake unit
+          _ -> pure unit
+        received raw = let value = D.parse raw in maybe (when (D.b "pulse" value) tick) announce (toNumber value)
         retry s ms = do
           Ref.write (s {connection=Reconnecting}) updates.feed
           launchAff_ do
@@ -94,7 +97,7 @@ connect (Updates updates) address = do
           _ -> retry s backoff
     Ref.write {generation:g, connection:Reconnecting} updates.feed
     Exception.catchException (const closed) do
-      socket <- B.openSocket (B.SocketUrl address) (pure unit) (traverse_ announce <<< toNumber <<< D.parse) (const closed)
+      socket <- B.openSocket (B.SocketUrl address) (pure unit) received (const closed)
       Ref.modify_ (_ {connection=Connected socket Nothing}) updates.feed
 
 applied :: Updates -> Int -> Number -> Effect Unit
