@@ -217,7 +217,8 @@ stopServer server = mask_ $ do
     graceful <- Clock.within (serverPulse server) gracefulStopPulses $ do
         sent <- (hPutStrLn input hostStopLine >> hFlush input >> pure True) `catch` (\(_ :: IOException) -> pure False)
         close input
-        void (waitForProcess process)
+        let await = serverExited process >>= \ended -> unless ended (Clock.after (serverPulse server) 1 >> await)
+        await
         pure sent
     confirmed <- Clock.within (serverPulse server) forcedStopPulses $ do
         signal (killServerGroup process)
