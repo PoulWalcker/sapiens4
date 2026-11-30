@@ -71,18 +71,18 @@ verifyPublisher installed payload = do
   fail "Update installer Authenticode signature or Sapiens publisher verification failed"
 
 stagePayload :: Clock.Clock -> FilePath -> FilePath -> FilePath -> IO ()
-stagePayload _ installed payload destination = do
+stagePayload clock installed payload destination = do
  verifyPublisher installed payload
  createDirectory destination
- code <- runStagingInstaller (proc payload ["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR="++destination])
+ code <- runStagingInstaller clock (proc payload ["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR="++destination])
  unless (code == ExitSuccess) (fail "Update payload could not be staged")
  exists <- doesFileExist (destination </> "Sapiens4.exe")
  unless exists (fail "Update payload is incomplete")
 
-runStagingInstaller :: CreateProcess -> IO ExitCode
-runStagingInstaller installer =
+runStagingInstaller :: Clock.Clock -> CreateProcess -> IO ExitCode
+runStagingInstaller clock installer =
  bracketOnError (createProcess installer {close_fds=True,use_process_jobs=True}) (\(_,_,_,child) ->
-  abortJob child `catch` (throwIO . StagingNotJoined)) (\(_,_,_,child) -> waitForJobExit child)
+  abortJob child `catch` (throwIO . StagingNotJoined)) (\(_,_,_,child) -> waitForJobExit clock child)
 
 launchVersion :: FilePath -> Version -> [String] -> IO ()
 launchVersion root version args = do
@@ -91,6 +91,10 @@ launchVersion root version args = do
   {env=Just (filter (\(key,_) -> key /= updateAttemptVariable) inherited),close_fds=True}
 
 data Candidate = Candidate Clock.Clock ProcessHandle Handle Handle
+
+candidateClock :: Candidate -> Clock.Clock
+candidateClock (Candidate clock _ _ _) = clock
+
 withCandidate :: Clock.Clock -> FilePath -> [String] -> [(String,String)] -> (Candidate -> IO a) -> IO a
 withCandidate clock executable args overrides = bracket acquire close
  where
@@ -137,8 +141,8 @@ withJob child action = withProcessHandle child $ \state -> case state of
  ClosedHandle _ -> fail "Windows process job is already closed"
  OpenHandle _ -> fail "Windows process has no owned job"
 
-waitForJobExit :: ProcessHandle -> IO ExitCode
-waitForJobExit child = do
+waitForJobExit :: Clock.Clock -> ProcessHandle -> IO ExitCode
+waitForJobExit clock child = do
  let awaitEmpty = do
       empty <- withProcessHandle child $ \state -> case state of
        OpenExtHandle _ job -> jobEmpty job

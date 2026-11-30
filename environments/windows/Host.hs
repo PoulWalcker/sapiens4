@@ -190,10 +190,10 @@ stopServer server = mask_ $ do
     stop = do
       let input = processInput server
       (hPutStrLn input hostStopLine >> hFlush input >> hClose input) `catch` \(_ :: IOException) -> pure ()
-      result <- Clock.within (serverPulse server) gracefulStopPulses (waitForJobExit (processHandle server))
+      result <- Clock.within (serverPulse server) gracefulStopPulses (waitForJobExit (serverPulse server) (processHandle server))
       when (isNothing result) $ do
         terminateProcess (processHandle server)
-        confirmed <- Clock.within (serverPulse server) forcedStopPulses (waitForJobExit (processHandle server))
+        confirmed <- Clock.within (serverPulse server) forcedStopPulses (waitForJobExit (serverPulse server) (processHandle server))
         when (isNothing confirmed) $ ioError $ userError "The application server could not be stopped"
       pure (result == Just ExitSuccess)
 
