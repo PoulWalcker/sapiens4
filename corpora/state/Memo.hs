@@ -9,7 +9,6 @@ import Control.Monad
 import Data.Aeson hiding (pairs)
 import qualified Data.ByteString as BS
 import Data.Char
-import Data.Maybe
 import qualified Data.Map.Strict as M
 import Text.HTML.TagSoup (Tag(..),parseTags,renderTags)
 import Data.Text (Text)
@@ -18,10 +17,8 @@ import qualified Data.Text.Encoding as TE
 import System.Directory
 import System.FilePath
 import Types
-import NoteTemplate (Owner(..), renderMemo)
+import NoteTemplate (Owner(..), renderMemo, escape)
 
-escape :: Text -> Text
-escape = T.concatMap (\c -> fromMaybe (T.singleton c) (lookup c [('&',"&amp;"),('<',"&lt;"),('>',"&gt;"),('"',"&quot;"),('\'',"&#x27;")]))
 validate :: FilePath -> FilePath -> IO ()
 validate root p = do
  link <- pathIsSymbolicLink p `catch` (\(_ :: IOException) -> pure False)

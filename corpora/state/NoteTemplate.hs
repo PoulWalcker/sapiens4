@@ -1,4 +1,4 @@
-module NoteTemplate (Owner(..), renderMemo) where
+module NoteTemplate (Owner(..), renderMemo, escape) where
 import Data.Aeson (encode, Value(String))
 import qualified Data.ByteString.Lazy as L
 import qualified Data.Text.Encoding as TE
