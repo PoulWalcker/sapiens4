@@ -176,11 +176,13 @@ watchHost host recover = mask_ $ do
 
 closeHost :: Host -> IO ()
 closeHost host = mask_ $ do
-  current <- atomicModifyIORef' (serverProcess host) $ \owned ->
-    (fmap (\server -> server {exitWatcher=Nothing}) owned, owned)
+  current <- atomicModifyIORef' (serverProcess host) (\owned -> (Nothing,owned))
   writeIORef (origin host) Nothing
-  mapM_ stopServer current
-  writeIORef (serverProcess host) Nothing
+  mapM_ stopServer current `onException` restoreServer host current
+
+restoreServer :: Host -> Maybe ServerProcess -> IO ()
+restoreServer host server = atomicModifyIORef' (serverProcess host) (\now -> (maybe unwatched Just now,()))
+  where unwatched = fmap (\owned -> owned {exitWatcher=Nothing}) server
 
 stopServer :: ServerProcess -> IO Bool
 stopServer server = mask_ $ do
@@ -217,8 +219,7 @@ instance Exception HostStopUnconfirmed where
 
 stopQuietHost :: Host -> IO ()
 stopQuietHost host = mask_ $ do
- server <- readIORef (serverProcess host) >>= maybe (fail "Application server unavailable") pure
+ server <- atomicModifyIORef' (serverProcess host) (\owned -> (Nothing,owned)) >>= maybe (fail "Application server unavailable") pure
  writeIORef (origin host) Nothing
- graceful <- stopServer server `catch` (throwIO . HostStopUnconfirmed)
- writeIORef (serverProcess host) Nothing
+ graceful <- stopServer server `catch` (throwIO . HostStopUnconfirmed) `onException` restoreServer host (Just server)
  unless graceful (fail "The idle backend did not shut down cleanly. The update was cancelled.")

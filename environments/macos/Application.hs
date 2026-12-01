@@ -663,6 +663,7 @@ stopOwnedServer :: Application -> IO Bool
 stopOwnedServer application = mask_ $ do
     current <- atomicModifyIORef' (child application) (\server -> (Nothing,server))
     maybe (pure False) stopServer current
+        `onException` atomicModifyIORef' (child application) (\now -> (maybe current Just now,()))
 
 newtype GuestScript = GuestScript Text
 
