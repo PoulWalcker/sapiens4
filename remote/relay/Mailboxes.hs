@@ -12,11 +12,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding
 
 rows :: A.Store -> Text -> IO [Value]
-rows store key = map snd <$> A.recordsAt depth store (key<>"/")
- where
- depth = case key of
-  "messages" -> 2
-  _ -> 1
+rows store key = map snd <$> A.values store (key<>"/")
 row :: A.Store -> Text -> IO Value
 row store key = maybe Null id <$> A.getValue store key
 data RowKey = RowKey Text Text
