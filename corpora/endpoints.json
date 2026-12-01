@@ -5,6 +5,8 @@
     "downloads": "https://github.com/aleski-green/sapiens4/releases/download"
   },
   "webview2": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+  "whisper": "http://127.0.0.1:8178",
+  "guides": {"relay": "https://github.com/aleski-green/sapiens4/blob/main/docs/remote.md"},
   "relays": [
     {"id": "sapiens-beta", "name": "Sapiens4 beta", "origin": "https://remote-relay.sapiens4.ai", "available": true},
     {"id": "utana-beta", "name": "Utana beta", "origin": "https://remote-relay.utana.group", "available": false}

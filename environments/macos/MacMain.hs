@@ -31,6 +31,6 @@ main = do
 runLaunch :: Launch -> IO ()
 runLaunch Desktop = do
     config <- configDirectory
-    withConfigAccess config $ runApplication False (T.pack "http://127.0.0.1:4174")
-runLaunch (Fixture address) = runApplication True address
+    withConfigAccess config $ runApplication Nothing
+runLaunch (Fixture address) = runApplication (Just address)
 runLaunch (Icon directory source) = createIcon directory source

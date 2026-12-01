@@ -83,10 +83,13 @@ run args = do
   "control":_ -> jsonCommand (failure 400 "Usage: sapiens4 control CONFIG JSON")
   "computer":rest -> jsonCommand (computerMain root rest)
   "relay":rest -> relayMain root (normalized rest)
-  "mcp":rest -> mcpMain withInstalledVersion (option "--url" "http://127.0.0.1:4174" (normalized rest))
+  "mcp":rest -> mcpMain withInstalledVersion (option "--url" ("http://127.0.0.1:" <> show defaultPort) (normalized rest))
   ["yoke","catch-up","--from",from,"--data-dir",directory] -> jsonCommand (catchUpMain (T.pack from) directory)
   "yoke":_ -> jsonCommand (failure (H.statusCode H.badRequest400) "Usage: sapiens4 yoke catch-up --from URL --data-dir DIRECTORY")
   _ -> hostMain root (normalized args)
+defaultPort :: Int
+defaultPort = 4174
+
 jsonCommand :: IO ExitCode -> IO ()
 jsonCommand action = do
  code <- action `catch` (\(e::SomeException) -> case fromException e :: Maybe AsyncException of
@@ -116,7 +119,7 @@ hostMain root args = do
  when ("--help" `elem` args || "-h" `elem` args) $ putStrLn "Usage: sapiens4 [--port PORT] [--data-dir DIRECTORY] [--open]" >> exitSuccess
  validated (validateOptions ["--port","--data-dir",Telemetry.startupConsentOption] ["--open","--desktop"] args)
  consent <- traverse (either (failure 400 . T.pack) pure . eitherDecode . BL.pack) (optionValue Telemetry.startupConsentOption args)
- port <- validated (parseIntegerOption "--port" "4174" args)
+ port <- validated (parseIntegerOption "--port" (show defaultPort) args)
  require (port>=0 && port<=65535) 400 "Port must be between 0 and 65535"
  directory <- externalStoragePath =<< case optionValue "--data-dir" args of
   Just path | null path -> failure 400 "Data directory must not be empty"

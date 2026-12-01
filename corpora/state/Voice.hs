@@ -34,6 +34,7 @@ import System.FilePath
 import System.IO (hPutStrLn, stderr)
 import qualified AppStorage as A
 import qualified Clock
+import Endpoints (Endpoints(..), readEndpoints)
 import Types
 import qualified Store as DB
 
@@ -242,7 +243,7 @@ startTranscriber s = mask_ $ do
   , H.managerIdleConnectionCount = 0
   , H.managerRawConnection = H.rawConnectionModifySocket register
   }
- base <- maybe "http://127.0.0.1:8178" id <$> lookupEnv "SAPIENS_WHISPER_URL"
+ base <- lookupEnv "SAPIENS_WHISPER_URL" >>= maybe (whisperOrigin <$> readEndpoints) pure
  worker <- Clock.subscribe (serviceClock s) $ \_ -> do
   outcome <- tryTranscription (admissionOpen (serviceAdmission s) >>= \open -> if open then transcribeNext s gate manager base else pure False)
    `finally` modifyMVar_ gate (pure . fmap (const []))

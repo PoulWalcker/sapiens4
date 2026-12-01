@@ -165,7 +165,7 @@ member id checked form = form {members=if checked then A.nub $ A.snoc form.membe
 
 type Prompt = {node :: String, path :: String, content :: String}
 type Relay = {id :: String, name :: String, address :: String, archived :: Boolean, available :: Boolean, beta :: Boolean}
-type Relays = {servers :: Array Relay, selected :: String, revision :: Number, beta_accepted :: Boolean}
+type Relays = {servers :: Array Relay, selected :: String, revision :: Number, beta_accepted :: Boolean, guide :: String}
 type Device = {name :: String, platform :: String, client :: String}
 type Confirmation = {confirmation_code :: String, peer :: String}
 type PairStatus = {available :: Boolean, paired :: Boolean, enabled :: Boolean, invitation :: X.Invitation, pending :: Maybe Confirmation, device :: Device, paired_at :: Number, last_connected_at :: Number, error :: String}
@@ -262,12 +262,14 @@ relay :: Json -> Relay
 relay row = {id:D.s "id" row,name:D.s "name" row,address:D.s "address" row,archived:D.b "archived" row,available:D.b "available" row,beta:D.b "beta" row}
 
 relayRegistry :: Json -> Content
-relayRegistry value = RelayRegistry {servers:map relay $ D.rows "servers" value,selected:D.s "selected" value,revision:D.n "revision" value,beta_accepted:D.b "beta_accepted" value}
+relayRegistry value = RelayRegistry
+  {servers:map relay $ D.rows "servers" value,selected:D.s "selected" value,revision:D.n "revision" value
+  ,beta_accepted:D.b "beta_accepted" value,guide:D.s "guide" value}
 
 relays :: Content -> Relays
 relays = case _ of
   RelayRegistry value -> value
-  _ -> {servers:[],selected:"",revision:0.0,beta_accepted:false}
+  _ -> {servers:[],selected:"",revision:0.0,beta_accepted:false,guide:""}
 
 pairStatus :: Json -> PairStatus
 pairStatus value =

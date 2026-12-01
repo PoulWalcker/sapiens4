@@ -217,7 +217,7 @@ body m d = case d.kind of
   M.RelayList -> relayList d
   M.RelayAdd -> form "Save"
     [V.p "" ""
-    ,V.link "https://github.com/aleski-green/sapiens4/blob/dev/docs/remote.md" "Deploy on GitHub ↗"
+    ,V.link (F.relays d.content).guide "Deploy on GitHub ↗"
     ,input "Name" F.Name [V.bool "required" true,V.attr "maxlength" "200",V.attr "autocomplete" "off"]
     ,textarea "Connection JSON" F.Connection 6
       [V.bool "required" true,V.bool "spellcheck" false,V.attr "maxlength" "4096",V.attr "placeholder" "Paste your relay.connection.json"]

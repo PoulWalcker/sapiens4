@@ -41,6 +41,7 @@ data Registry = Registry
  { registryService :: Service, registryBridge :: Bridge
  , registryOpenChild :: StorageChoice -> FilePath -> IO LocalHost
  , registryBuiltins :: [BuiltinRelay]
+ , registryGuide :: Text
  , registryGuard :: MVar (), registrySaved :: IORef Value
  , registryLocals :: IORef (M.Map Text LocalHost)
  , registryClients :: IORef (M.Map Text Client)
@@ -61,8 +62,8 @@ newRegistry :: Service -> Bridge -> (StorageChoice -> FilePath -> IO LocalHost) 
 newRegistry service bridge openChild = do
  saved <- loadValue service "local/registry" (obj [("locals",arr []),("remotes",empty)])
  void (Service.corporaIdentity service)
- builtins <- builtinRelays <$> readEndpoints
- registry <- Registry service bridge openChild builtins <$> newMVar () <*> newIORef saved
+ endpoints <- readEndpoints
+ registry <- Registry service bridge openChild (builtinRelays endpoints) (relayGuide endpoints) <$> newMVar () <*> newIORef saved
    <*> newIORef M.empty <*> newIORef M.empty
    <*> newIORef M.empty <*> newIORef M.empty <*> newIORef False <*> newMVar Nothing
  recoverRelays registry
@@ -327,10 +328,12 @@ findRelay :: Value -> Text -> IO Value
 findRelay state identity = maybe (failure 404 "Unknown relay server") pure $ findId identity (items state "servers")
 
 relayView :: Registry -> Maybe Text -> IO Value
-relayView registry identity = registryLock registry $ relayState registry >>= \state -> maybe (pure $ publicRelays state) (findRelay state) identity
+relayView registry identity = registryLock registry $ relayState registry >>= \state -> maybe (pure $ publicRelays registry state) (findRelay state) identity
 
-publicRelays :: Value -> Value
-publicRelays state = obj [("selected",get state "selected"),("revision",get state "revision"),("beta_accepted",get state "beta_accepted"),("servers",arr $ map public $ items state "servers")]
+publicRelays :: Registry -> Value -> Value
+publicRelays registry state = obj
+ [("selected",get state "selected"),("revision",get state "revision"),("beta_accepted",get state "beta_accepted")
+ ,("guide",str (registryGuide registry)),("servers",arr $ map public $ items state "servers")]
  where public row = merge (remove ["connection"] row) $ obj [("address",fallback (get row "address") $ get (get row "connection") "relay"),("beta",Bool $ boolean $ get (get row "connection") "beta")]
 
 selectedConnection :: Registry -> IO Value
@@ -389,7 +392,7 @@ relayChange registry input = registryLock registry $ do
   resetConnections registry (get selected "connection")
   modifyIORef' (registrySaved registry) $ put "relay_servers" next
  saveRegistry registry
- pure $ put "reset" (Bool reset) $ publicRelays next
+ pure $ put "reset" (Bool reset) $ publicRelays registry next
 
 queueRelayCleanup :: Registry -> IO ()
 queueRelayCleanup registry = do

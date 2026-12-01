@@ -18,6 +18,8 @@ data Endpoints = Endpoints
  , releaseFeed :: String
  , releaseDownloads :: String
  , webView2Installer :: String
+ , whisperOrigin :: String
+ , relayGuide :: Text
  , builtinRelays :: [BuiltinRelay]
  }
 
@@ -28,7 +30,9 @@ instance FromJSON BuiltinRelay where
 instance FromJSON Endpoints where
  parseJSON = withObject "Endpoints" $ \o -> do
   releases <- o .: "releases"
-  Endpoints <$> o .: "telemetry" <*> releases .: "latest" <*> releases .: "downloads" <*> o .: "webview2" <*> o .: "relays"
+  guides <- o .: "guides"
+  Endpoints <$> o .: "telemetry" <*> releases .: "latest" <*> releases .: "downloads" <*> o .: "webview2"
+   <*> o .: "whisper" <*> guides .: "relay" <*> o .: "relays"
 
 readEndpoints :: IO Endpoints
 readEndpoints = lookupEnv "SAPIENS_REPOSITORY" >>= maybe getCurrentDirectory pure >>= readEndpointsAt

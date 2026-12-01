@@ -479,14 +479,16 @@ initialize application target address = do
       else do
         loadBootstrap application
 
-runApplication :: Bool -> Text -> IO ()
-runApplication isFixture address = do
+runApplication :: Maybe Text -> IO ()
+runApplication fixtureAddress = do
     loadFrameworks
     let report (e :: SomeException) = alert (T.pack (storageMessage e))
-    bracket (new "NSAutoreleasePool") (\pool -> void (obj0 pool "drain")) $ \_ -> runSession isFixture address `catch` report
+    bracket (new "NSAutoreleasePool") (\pool -> void (obj0 pool "drain")) $ \_ -> runSession fixtureAddress `catch` report
 
-runSession :: Bool -> Text -> IO ()
-runSession isFixture initialAddress = do
+runSession :: Maybe Text -> IO ()
+runSession fixtureAddress = do
+    let isFixture = isJust fixtureAddress
+        initialAddress = fromMaybe "about:blank" fixtureAddress
     executable <- getExecutablePath
     let packaged = takeDirectory executable </> "../Resources/runtime"
     bundled <- doesDirectoryExist packaged
@@ -506,7 +508,7 @@ runSession isFixture initialAddress = do
             pure (TE.decodeUtf8With (\_ _ -> Just '\xfffd') (L.toStrict (responseBody response))))
           `catch` (\(_ :: HttpException) -> pure "")
       else pure ""
-    b <- newBrowser (if isFixture then initialAddress else "about:blank") guestScript >>= newIORef
+    b <- newBrowser initialAddress guestScript >>= newIORef
     win <- newIORef nullPtr; tasks <- newIORef []
     process <- newIORef Nothing; address <- newIORef (if isFixture then initialAddress else "")
     worker <- newIORef Nothing
