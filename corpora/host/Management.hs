@@ -195,7 +195,12 @@ control s a payload = do
 reviseCorpora :: Value -> CorporaConfig -> Validation CorporaConfig
 reviseCorpora d cfg = do
  check (get d "revision"==num (corporaRevision cfg)) 409 "Corpora changed. Read its settings again."
- forM_ [("name",200),("device",200),("scope",16000)] $ \(k,limit) -> when (has d k) $ check (case get d k of String value -> T.length (T.strip value)<=limit && (k=="scope" || not (T.null (T.strip value))); _ -> False) 400 ("Invalid "<>k)
+ let named limit value = not (T.null value) && T.length value <= limit
+     scoped value = T.length value <= maxTextLength
+     field k valid = when (has d k) $ check (case get d k of String value -> valid (T.strip value); _ -> False) 400 ("Invalid "<>k)
+ field "name" (named 200)
+ field "device" (named 200)
+ field "scope" scoped
  when (has d "archived") $ check (case get d "archived" of Bool _ -> True; _ -> False) 400 "archived must be a boolean"
  let updated=cfg
       { corporaName=if has d "name" then Just (T.strip (at d "name")) else corporaName cfg

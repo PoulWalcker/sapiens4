@@ -109,7 +109,7 @@ data TaskSpec = TaskSpec { specObjective :: Text, specInputs :: [Text], specOutp
 instance FromJSON TaskSpec where
  parseJSON value = do
   onlyFields ["objective","inputs","expectedOutputs","completionCriteria"] value
-  void (textFieldP "objective" 16000 value)
+  void (textFieldP "objective" maxTextLength value)
   let nonempty key = stringsP key True (get value key) >>= maybe (fail "Expected at least one item") pure . NE.nonEmpty
   TaskSpec <$> parseJSON (get value "objective") <*> stringsP "inputs" False (get value "inputs") <*> nonempty "expectedOutputs" <*> nonempty "completionCriteria"
 instance ToJSON TaskSpec where
@@ -151,7 +151,7 @@ parseDecision node value = do
   "RequestUnclear" -> variant ["question"] (AskAdmin <$> textAt "question" 4000)
   "SapiSpecified" -> variant ["name","role"] (SpecifySapi <$> nameP value <*> textAt "role" 60)
   "TaskPrepared" -> variant ["taskType","specification"] (PrepareTask <$> textAt "taskType" 60 <*> parseJSON (get value "specification"))
-  "HandoffPrepared" -> variant ["request"] (Handoff <$> textAt "request" 16000)
+  "HandoffPrepared" -> variant ["request"] (Handoff <$> textAt "request" maxTextLength)
   "Outcome" -> variant ["reply","outcome"] (ReportOutcome <$> textAt "reply" 64000 <*> parseJSON (get value "outcome"))
   _ -> fail "Unknown decision event"
  pure (DecisionResponse body reason evidence value)

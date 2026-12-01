@@ -37,7 +37,7 @@ instance FromJSON TaskPatch where
   optional key parser = if has value key then Just <$> parser (get value key) else pure Nothing
   body raw = do
    content <- parseJSON raw
-   unless (T.length content <= 16000) (fail "Task body must be text, at most 16000 characters")
+   unless (T.length content <= maxTextLength) (fail ("Task body must be text, at most " ++ show maxTextLength ++ " characters"))
    pure content
 
 data CreateTask = CreateTask { title :: Text, body :: Text, assignee :: AgentId } deriving (Eq, Show)

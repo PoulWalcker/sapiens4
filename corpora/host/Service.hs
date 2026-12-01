@@ -207,7 +207,7 @@ validatePreferences rows groups d = do
  check (get d "panel" `fallback` str "chat" `elem` map str ["chat","tasks","notes","work","updates"]) 400 "Unknown panel"
  check (get d "scope" `fallback` str "all" `elem` map str ["all","sapis","groups"]) 400 "Unknown view"
  forM_ (pairs (get d "panes")) $ \(k,v) -> check (k `elem` ["sidebar","chat","workspace"] && (case v of Bool _->True; _->False)) 400 "Invalid panel visibility"
- forM_ (pairs (get d "drafts")) $ \(_,v) -> check (case v of String t->T.length t<=16000; _->False) 400 "Invalid draft"
+ forM_ (pairs (get d "drafts")) $ \(_,v) -> check (case v of String t->T.length t<=maxTextLength; _->False) 400 "Invalid draft"
 
 savePreferences :: Service -> Value -> IO Value
 savePreferences s d = do

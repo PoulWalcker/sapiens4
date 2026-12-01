@@ -169,7 +169,10 @@ registryCreate :: Registry -> Value -> IO Value
 registryCreate registry input = do
  require localAvailable 403 "Local corpora are unavailable on this device"
  let name = at input "name"; scope = fallback (get input "scope") (str "")
- require (null (filter (`notElem` ["name","scope"]) (keys input)) && not (T.null $ T.strip name) && T.length name <= 200 && case scope of String value -> T.length value <= 16000; _ -> False) 400 "Provide a corpora name and scope of work"
+ let known = null (filter (`notElem` ["name","scope"]) (keys input))
+     named = not (T.null $ T.strip name) && T.length name <= 200
+     scoped = case scope of String value -> T.length value <= maxTextLength; _ -> False
+ require (known && named && scoped) 400 "Provide a corpora name and scope of work"
  identity <- UUID.toText <$> UUID.nextRandom
  folder <- childPath (serviceRoot (registryService registry)) identity
  createDirectoryIfMissing True (takeDirectory folder)

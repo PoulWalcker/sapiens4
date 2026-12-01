@@ -55,7 +55,7 @@ data RoutineSelection = RoutineReplay Value | RoutineChange RoutineWrite
 
 routineInput :: Value -> Value -> Validation (Text,Minutes)
 routineInput minutes execution = do
- body <- validateValue 400 (textFieldP "prompt" 16000) (obj [("prompt",execution)])
+ body <- validateValue 400 (textFieldP "prompt" maxTextLength) (obj [("prompt",execution)])
  interval <- validateValue 400 parseJSON minutes
  check (body `notElem` ["PROMPT","TODO"]) 400 "Replace PROMPT with the work to execute"
  pure (body,interval)

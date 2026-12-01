@@ -1,5 +1,6 @@
 module Sapiens.Conversation where
 
+import Sapiens.Config (maxTextLength)
 import Sapiens.Form as F
 import Prelude
 import Data.Array as A
@@ -97,7 +98,10 @@ composer m = V.node "div" [V.cls "composer-area",V.id "composer-area",V.hidden $
       Nothing -> V.empty
   , V.node "div" [V.id "attachment-chip"] $ map chip $ M.attachments m
   , V.node "form" [V.cls "composer",V.id "chat-form",V.submit Send]
-      [V.node "textarea" [V.attr "rows" "2",V.id "message-input",V.attr "maxlength" "16000",V.attr "placeholder" placeholder,V.label $ "Message " <> a.name,V.value $ M.draft m,V.input Draft,V.on "keydown" MessageKey,V.click MentionCursor,V.attr "aria-expanded" $ show $ m.mention /= Nothing] []
+      [V.node "textarea"
+        [V.attr "rows" "2",V.id "message-input",V.attr "maxlength" (show maxTextLength),V.attr "placeholder" placeholder
+        ,V.label $ "Message " <> a.name,V.value $ M.draft m,V.input Draft,V.on "keydown" MessageKey,V.click MentionCursor
+        ,V.attr "aria-expanded" $ show $ m.mention /= Nothing] []
       ,case m.voice of
         Just v | v.owner == m.selected -> V.node "div" [V.cls "voice-bar",V.attr "role" "status",V.attr "aria-live" "polite"]
           [V.span [V.cls "voice-dot",V.attr "aria-hidden" "true"] ""

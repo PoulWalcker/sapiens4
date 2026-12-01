@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 module Domain
  ( Wire(..), AgentId(..), TaskId(..), RunId(..), parseWire, TurnStatus(..), Flow(..)
- , CorporaStatus(..), CorporaConfig(..), Frequency(..)
+ , CorporaStatus(..), CorporaConfig(..), Frequency(..), maxTextLength
  , periodMillis, Pulse(..), pulseIdentity, TaskState(..), GroupAccess(..), BrowserAction(..)
  , BrowserCommand(..), BrowserTransition(..), browserTransition, TurnAction(..), Turn(..)
  , turnField, withTurnFields, batchLeader, retryTurn, TurnControlError(..), validateTurnAction
@@ -226,10 +226,13 @@ jsonText = TE.decodeUtf8 . BL.toStrict . encode
 parseJSONText :: Text -> Value
 parseJSONText = fromMaybe Null . decode . BL.fromStrict . TE.encodeUtf8
 
+maxTextLength :: Int
+maxTextLength = 16000
+
 messageText :: Value -> Either Text Text
 messageText value = case value `fallback` str "" of
- String content | T.length content <=16000 -> Right (T.strip content)
- _ -> Left "Message must be text, at most 16000 characters"
+ String content | T.length content <= maxTextLength -> Right (T.strip content)
+ _ -> Left ("Message must be text, at most " <> T.pack (show maxTextLength) <> " characters")
 
 textFieldP :: Text -> Int -> Value -> Parser Text
 textFieldP k n v = case get v k of
@@ -238,7 +241,9 @@ textFieldP k n v = case get v k of
 stringsP :: Text -> Bool -> Value -> Parser [Text]
 stringsP name nonempty value = do
  values <- parseJSON value
- unless (length values <= 50 && (not nonempty || not (null values)) && all (\t -> not (T.null (T.strip t)) && T.length t <= 16000) values) $ fail (T.unpack name ++ " must be a list of nonempty strings")
+ let filled t = not (T.null (T.strip t)) && T.length t <= maxTextLength
+     present = not nonempty || not (null values)
+ unless (length values <= 50 && present && all filled values) $ fail (T.unpack name ++ " must be a list of nonempty strings")
  pure values
 nameP :: Value -> Parser Text
 nameP value = do
