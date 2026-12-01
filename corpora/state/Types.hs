@@ -160,9 +160,11 @@ atomicBytes p bytes = do
    require (fd >= 0) 500 "Cannot open durable temporary file"
    code <- syncCommit fd
    require (code == 0) 500 "Cannot synchronize temporary file"
-  let replace attempt = renameFile f p `catch` \(e::IOException) ->
-       if isPermissionError e && attempt < (100::Int) then threadDelay 10000 >> replace (attempt+1) else throwIO e
-  replace 0
+  let attempts = 4 :: Int
+      publish clock attempt = renameFile f p `catch` \(e::IOException) ->
+       if isPermissionError e && attempt < attempts then Clock.nextTick clock >> publish clock (attempt+1) else throwIO e
+  renameFile f p `catch` \(e::IOException) ->
+   if isPermissionError e then bracket Clock.start Clock.stop (\clock -> publish clock 1) else throwIO e
 #else
   fd <- Posix.handleToFd h
   Posix.fileSynchronise fd `finally` Posix.closeFd fd
