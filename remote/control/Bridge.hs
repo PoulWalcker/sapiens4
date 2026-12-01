@@ -14,6 +14,7 @@ import Setup
 import Transport
 import Control.Concurrent
 import Control.Concurrent.Async
+import qualified Clock
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
@@ -281,9 +282,11 @@ processFrame b config frame = admitted (bridgeService b) True $ do
 runBridge :: Bridge -> IO ()
 runBridge b = loop 1
  where
+ clock = serviceClock (bridgeService b)
+ loop :: Integer -> IO ()
  loop delay = do
   config <- readMVar (bridgeConfig b)
-  if config==Null then threadDelay 500000 >> loop 1 else do
+  if config==Null then Clock.nextTick clock >> loop 1 else do
    bracket_ (writeIORef (bridgeAwaitingBrowser b) True) (writeIORef (bridgeAwaitingBrowser b) False) (awaitBrowser (bridgeCrypto b))
    result <- try $ bracket (openSocket (cryptoClock (bridgeCrypto b)) config) closeSocket $ \client -> do
     writeIORef (bridgeError b) ""
@@ -320,7 +323,9 @@ runBridge b = loop 1
     Right () -> loop 1
     Left (e::SomeException) -> do
      rethrowAsync e
-     writeIORef (bridgeError b) "Relay disconnected. Reconnecting; local CORPORA remains available." >> threadDelay (delay*1000000) >> loop (min 30 (delay*2))
+     writeIORef (bridgeError b) "Relay disconnected. Reconnecting; local CORPORA remains available."
+     Clock.after clock (Clock.seconds delay)
+     loop (min 30 (delay*2))
 
 rethrowAsync :: SomeException -> IO ()
 rethrowAsync errorValue = case fromException errorValue :: Maybe SomeAsyncException of
