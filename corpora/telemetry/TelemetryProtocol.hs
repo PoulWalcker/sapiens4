@@ -29,7 +29,9 @@ boundedObject = withObject "bounded object" $ \o -> do
  unless (KM.size o <= objectFieldLimit && all validName (KM.keys o)) (fail "Too many fields or invalid field name")
  pure o
 
-envelope :: Value -> Parser (Text, Object, [Object])
+data Envelope = Envelope { envelopeInstallation :: Text, envelopeVersion :: Text, envelopeContext :: Object, envelopeEvents :: [Object] }
+
+envelope :: Value -> Parser Envelope
 envelope = withObject "telemetry envelope" $ \o -> do
  context <- o .: "context" >>= boundedObject
  version <- context .: "app_version"
@@ -38,7 +40,7 @@ envelope = withObject "telemetry envelope" $ \o -> do
  events <- o .: "events"
  unless (not (V.null events) && V.length events<=batchLimit) (fail "Expected 1..10 events")
  rows <- mapM event (V.toList events)
- pure (installation,KM.insert "installation_id" (String installation) context,rows)
+ pure (Envelope installation version (KM.insert "installation_id" (String installation) context) rows)
  where
  event value = do
   row <- boundedObject value

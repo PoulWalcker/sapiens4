@@ -174,9 +174,9 @@ collectorApplication collector req respond = do
    Left () -> errorReply status413 "Request too large"
    Right raw -> case eitherDecode raw >>= parseEither envelope of
     Left _ -> errorReply status400 "Invalid telemetry envelope"
-    Right (ident,context,events)
+    Right (Envelope ident version context events)
      | S.member ident (blockedInstallations config) -> errorReply status403 "Installation blocked"
-     | Just (String version) <- KM.lookup "app_version" context, S.member version (blockedVersions config) -> errorReply status403 "Version blocked"
+     | S.member version (blockedVersions config) -> errorReply status403 "Version blocked"
      | otherwise -> do
       now <- getPOSIXTime
       accepted <- admit collector now (normalizeRows now ident context events)
