@@ -77,7 +77,7 @@ handle runtime dispatch action = case action of
                   Right value -> do
                     pairCode d.identity value ""
                     permitted <- H.gets _.browserTelemetryEnabled
-                    paired <- H.liftAff $ try $ R.authenticate transport true permitted
+                    paired <- H.liftAff $ try $ R.authenticate transport (R.Pair {metadataAllowed: permitted})
                     current <- H.get
                     if (_.identity <$> current.dialog) /= Just d.identity then liftEffect $ R.close transport else case paired of
                       Left failure -> receivePair d.identity $ Left failure

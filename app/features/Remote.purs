@@ -300,14 +300,22 @@ request client timeout payload = do
         Ref.modify_ (O.delete id) client.pending
     pure $ effectCanceler $ Ref.modify_ (O.delete id) client.pending
 
-authenticate :: Transport -> Boolean -> Boolean -> Aff Json
-authenticate client pairing metadataAllowed = do
+data Handshake = Pair { metadataAllowed :: Boolean } | Resume
+
+authenticate :: Transport -> Handshake -> Aff Json
+authenticate client handshake = do
   session <- liftEffect $ Ref.read client.session
   env <- liftEffect Platform.environment
-  permitted <- if pairing then liftEffect $ Telemetry.deviceConsent metadataAllowed env else pure false
-  let context = if permitted then Telemetry.requestMetadata env else D.null
-      payload = if pairing then D.json {kind: "pair", secret: D.get "secret" session, telemetry_context: context} else D.json {kind: "request", op: "resume"}
-  result <- request client (if pairing then 180000 else 15000) $ D.put "device_info" (deviceInfo env) payload
+  payload <- case handshake of
+    Pair {metadataAllowed} -> do
+      permitted <- liftEffect $ Telemetry.deviceConsent metadataAllowed env
+      let context = if permitted then Telemetry.requestMetadata env else D.null
+      pure $ D.json {kind: "pair", secret: D.get "secret" session, telemetry_context: context}
+    Resume -> pure $ D.json {kind: "request", op: "resume"}
+  let wait = case handshake of
+        Pair _ -> 180000
+        Resume -> 15000
+  result <- request client wait $ D.put "device_info" (deviceInfo env) payload
   let corpora = D.get "corpora" result
       previous = D.str $ D.at ["corpora","id"] session
   unless (D.b "paired" result && D.s "name" corpora /= "" && CU.length (D.s "name" corpora) <= 200 && D.matches "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" (D.s "id" corpora) && (previous == "" || previous == D.s "id" corpora)) $ throwError $ error "Corpora identity changed. Connect again."

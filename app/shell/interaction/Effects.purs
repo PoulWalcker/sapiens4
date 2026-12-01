@@ -124,7 +124,7 @@ runUpdate runtime dispatch action = do
     U.ConnectRecord record -> do
       current <- H.get
       liftEffect $ Updates.stop runtime.updates
-      let authenticate = C.authenticate runtime (M.remote current) current.browserTelemetryEnabled record
+      let authenticate = C.authenticate runtime (M.remote current) record
       refresh runtime dispatch current $ authenticate *> C.request runtime (M.remote current) record "/api/state" "GET" D.null
     U.ChangeLifecycle command -> attempt (C.reconcile runtime (M.remote requested) requested.records requested.active *> C.lifecycle runtime (M.remote requested) (M.activeRecord requested) (X.lifecycleName command)) $
       runUpdate runtime dispatch <<< U.LifecycleReceived requested.epoch <<< either (Left <<< message) (Right <<< X.corpora)
