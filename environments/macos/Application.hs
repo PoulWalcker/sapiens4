@@ -661,10 +661,8 @@ installClientPreferences application view readyAddress directory = unless (fixtu
 
 stopOwnedServer :: Application -> IO Bool
 stopOwnedServer application = mask_ $ do
-    current <- readIORef (child application)
-    graceful <- maybe (pure False) stopServer current
-    writeIORef (child application) Nothing
-    pure graceful
+    current <- atomicModifyIORef' (child application) (\server -> (Nothing,server))
+    maybe (pure False) stopServer current
 
 newtype GuestScript = GuestScript Text
 
