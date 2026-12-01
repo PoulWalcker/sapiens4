@@ -61,15 +61,15 @@ requestedStorage mode = case mode of
  "existing" -> ExistingStorage
  _ -> OtherStorage
 
-startHost :: Maybe Bool -> FilePath -> Int -> Bool -> IO Host
-startHost consent root port preparing = mask $ \restore -> do
+startHost :: Maybe Bool -> FilePath -> Int -> Start -> IO Host
+startHost consent root port start = mask $ \restore -> do
  mode <- lookupEnv "SAPIENS_STORAGE_MODE"
  exists <- doesFileExist (root </> "corpora-identity.json")
  let choice = case requestedStorage <$> mode of
       Just ExistingStorage -> AttachExisting
       Nothing | exists -> AttachExisting
       _ -> StartNew
- gate <- newAdmission preparing
+ gate <- newAdmission start
  reporter <- newIORef Nothing
  args <- getArgs
  desktopPid <- lookupEnv "SAPIENS_DESKTOP_PID"
@@ -82,8 +82,8 @@ startHost consent root port preparing = mask $ \restore -> do
        Nothing -> Telemetry.openTelemetry clock context consent >>= writeIORef reporter . Just
      closeReporter = readIORef reporter >>= mapM_ Telemetry.closeTelemetry
  browser <- newBrowserCrypto clock
- unless preparing startReporter
- (assigned,host) <- restore (openLocal clock gate reporter browser (not preparing) choice root port False)
+ when (start == Serving) startReporter
+ (assigned,host) <- restore (openLocal clock gate reporter browser (start == Serving) choice root port False)
   `onException` (closeReporter `finally` Clock.stop clock)
  headless <- newMVar Nothing
  let service = registryService (localRegistry host)
@@ -110,7 +110,7 @@ startHost consent root port preparing = mask $ \restore -> do
       occupied <- busyHosts
       when occupied (openAdmission gate)
       pure (not occupied)
- unless preparing startBrowser `onException` stopLocal host
+ when (start == Serving) startBrowser `onException` stopLocal host
  let stop = stopBrowser `finally` (stopLocal host `finally` (closeReporter `finally` Clock.stop clock))
  pure (Host assigned service stop activate busyHosts (quiesce `onException` openAdmission gate) (openAdmission gate) prepare)
 

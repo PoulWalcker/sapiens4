@@ -4,6 +4,8 @@ module Main where
 import Platform (ClientOS(..), nativeOS)
 import Types
 import qualified Clock
+import Admission (Start(..))
+import Data.Bool (bool)
 import Synchronous (trySynchronous)
 #if defined(mingw32_HOST_OS) || defined(darwin_HOST_OS)
 import Installation (checkCandidateData, withConfigAccess, withInstalledVersion)
@@ -140,14 +142,14 @@ hostMain root args = do
  void (asset root "/")
  void (asset root "/workspace/app.js")
 #if defined(mingw32_HOST_OS) || defined(darwin_HOST_OS)
- preparing <- checkCandidateData directory
+ start <- bool Serving PreparingUpdate <$> checkCandidateData directory
  config <- configDirectory
  let ownConfig = withConfigAccess config
 #else
- let preparing = False
+ let start = Serving
      ownConfig = id
 #endif
- ownConfig $ bracket (startHost consent directory port preparing) hostStop $ \host -> do
+ ownConfig $ bracket (startHost consent directory port start) hostStop $ \host -> do
   let url="http://127.0.0.1:"<>show (hostPort host)<>"/workspace/"
   putStrLn ("Sapiens4: "<>url<>"\nLMDB store: "<>directory</>"corpora.lmdb")
   finished <- newEmptyMVar
