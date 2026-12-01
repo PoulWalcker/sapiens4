@@ -28,6 +28,7 @@ import System.FilePath
 import System.IO
 import qualified Clock
 import UpdateState
+import Synchronous (trySynchronous)
 import Endpoints (Endpoints(..), readEndpointsAt)
 import UpdatePlatform
 import UpdateBackup
@@ -35,9 +36,7 @@ import Installation
 import HostUpdateProtocol
 
 tryUpdate :: IO a -> IO (Either SomeException a)
-tryUpdate = tryJust $ \problem -> case fromException problem :: Maybe SomeAsyncException of
- Just _ -> Nothing
- Nothing -> Just problem
+tryUpdate = trySynchronous
 
 candidateReady :: (HostCommand -> IO (Maybe HostReply)) -> IO ()
 candidateReady send = do

@@ -9,7 +9,7 @@ module Voice
 import Admission (admissionOpen, withAdmission)
 import Control.Concurrent (MVar, newMVar, modifyMVar_, withMVar, swapMVar)
 import Control.Concurrent.Async (asyncWithUnmask, cancel, AsyncCancelled(..))
-import Control.Exception (IOException, SomeException, SomeAsyncException, fromException, try, tryJust, throwIO, finally, mask_)
+import Control.Exception (IOException, fromException, try, throwIO, finally, mask_)
 import Control.Monad
 import Data.Aeson hiding (pairs)
 import qualified Data.ByteString as BS
@@ -37,6 +37,7 @@ import qualified Clock
 import Endpoints (Endpoints(..), readEndpoints)
 import Types
 import qualified Store as DB
+import Synchronous (trySynchronous)
 
 sampleRate, bytesPerSecond, pieceLimit, messageLimit, minimumTail, maxParts :: Int
 sampleRate = 16000
@@ -245,7 +246,7 @@ startTranscriber s = mask_ $ do
   }
  base <- lookupEnv "SAPIENS_WHISPER_URL" >>= maybe (whisperOrigin <$> readEndpoints) pure
  worker <- Clock.subscribe (serviceClock s) $ \_ -> do
-  outcome <- tryTranscription (admissionOpen (serviceAdmission s) >>= \open -> if open then transcribeNext s gate manager base else pure False)
+  outcome <- trySynchronous (admissionOpen (serviceAdmission s) >>= \open -> if open then transcribeNext s gate manager base else pure False)
    `finally` modifyMVar_ gate (pure . fmap (const []))
   case outcome of
    Left problem -> hPutStrLn stderr ("Voice transcription failed: "<>take 500 (show problem))
@@ -257,18 +258,13 @@ startTranscriber s = mask_ $ do
    Socket.close socket
   cancel worker
 
-tryTranscription :: IO a -> IO (Either SomeException a)
-tryTranscription = tryJust $ \problem -> case fromException problem :: Maybe SomeAsyncException of
- Just _ -> Nothing
- Nothing -> Just problem
-
 transcribeNext :: Service -> MVar (Maybe [Socket.Socket]) -> H.Manager -> String -> IO Bool
 transcribeNext s gate manager base = do
  pending <- locked s (DB.pendingVoices s)
  case pending of
   [] -> pure False
   row : _ -> do
-   result <- tryTranscription (whisper manager base (T.unpack (at row "value")))
+   result <- trySynchronous (whisper manager base (T.unpack (at row "value")))
    case result of
     Left problem | unreachable problem -> pure False
     _ -> do
