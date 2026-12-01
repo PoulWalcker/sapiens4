@@ -29,9 +29,19 @@ import Data.Text (Text)
 
 data Bridge = Bridge
  { bridgeCrypto :: BrowserCrypto, bridgeService :: Service, bridgeConfig :: MVar Value
- , bridgeError :: IORef Text, bridgeContact :: IORef Value, bridgeConnections :: IORef (S.Set Text)
- , bridgeThread :: MVar (Maybe (Async ())), bridgeKeyring :: MVar (Maybe HostKeys)
- , bridgeAwaitingBrowser :: IORef Bool }
+ , bridgeLink :: IORef Link, bridgeContact :: IORef Value, bridgeConnections :: IORef (S.Set Text)
+ , bridgeThread :: MVar (Maybe (Async ())), bridgeKeyring :: MVar (Maybe HostKeys) }
+
+data Link = Unpaired | AwaitingBrowser | Connecting | Connected | Failing Text deriving Eq
+
+linkFields :: Link -> [(Text,Value)]
+linkFields current = case current of
+ Unpaired -> [state "unpaired"]
+ AwaitingBrowser -> [state "awaiting_browser"]
+ Connecting -> [state "connecting"]
+ Connected -> [state "connected"]
+ Failing message -> [state "failing",("error",str message)]
+ where state name = ("state",str name)
 saveRelay :: Bridge -> Value -> IO ()
 saveRelay b = saveValue (bridgeService b) "local/relay"
 expiry :: Value -> Double
@@ -40,8 +50,8 @@ expiry _ = 0
 newBridge :: BrowserCrypto -> Service -> IO Bridge
 newBridge browser service = do
  config <- newMVar Null
- b <- Bridge browser service config <$> newIORef "" <*> newIORef Null <*> newIORef S.empty <*> newMVar Nothing
-  <*> newMVar Nothing <*> newIORef False
+ b <- Bridge browser service config <$> newIORef Unpaired <*> newIORef Null <*> newIORef S.empty <*> newMVar Nothing
+  <*> newMVar Nothing
  loaded <- try $ do
   saved <- loadValue service "local/device" Null
   if saved==Null then pure Null else do
@@ -56,7 +66,9 @@ newBridge browser service = do
    pure checked
  case loaded of
   Right v -> modifyMVar_ config (const (pure v)) >> writeIORef (bridgeConnections b) (S.singleton (at v "last_connection_id"))
-  Left (errorValue::SomeException) -> rethrowAsync errorValue >> writeIORef (bridgeError b) "Saved remote pairing is invalid. Create a new pairing; local CORPORA is unaffected."
+  Left (errorValue::SomeException) -> do
+   rethrowAsync errorValue
+   writeIORef (bridgeLink b) (Failing "Saved remote pairing is invalid. Create a new pairing; local CORPORA is unaffected.")
  pure b
 
 startBridge :: Bridge -> IO ()
@@ -102,9 +114,8 @@ bridgeStatus b = withMVar (bridgeConfig b) $ \config -> do
  time <- seconds
  local <- localConnection (repositoryRoot (bridgeService b))
  relay <- savedRelay b
- errorText <- readIORef (bridgeError b)
  contact <- readIORef (bridgeContact b)
- awaiting <- readIORef (bridgeAwaitingBrowser b)
+ current <- readIORef (bridgeLink b)
  finger <- if get config "peer" /= Null then str <$> fingerprint (get config "peer") else pure Null
  let pending = get config "pending"; live = expiry (get config "expires") > time
  pendingInfo <- if pending /= Null && live then do
@@ -112,12 +123,12 @@ bridgeStatus b = withMVar (bridgeConfig b) $ \config -> do
   code <- confirmationCode (get config "public") (get pending "peer") (at config "room")
   pure (obj [("fingerprint",str fp),("peer",get pending "peer"),("confirmation_code",str code)])
   else pure Null
- pure (obj [("available",Bool True),("enabled",Bool (config/=Null)),("corpora",identity),("public_id",str address),
+ pure (obj $ [("available",Bool True),("enabled",Bool (config/=Null)),("corpora",identity),("public_id",str address),
   ("invitation",if get config "peer"==Null && live then get config "invitation" else Null),
   ("local_relay",Bool (local/=empty)),("configured_relay",get relay "relay"),("paired",Bool (get config "peer"/=Null)),
   ("relay",get config "relay"),("paired_at",get config "paired_at"),("last_connected_at",get config "last_connected_at"),
   ("device_info",fallback (get config "device_info") empty),("fingerprint",finger),("pending",pendingInfo),
-  ("expires",get config "expires"),("error",str errorText),("last_contact",contact),("awaiting_browser",Bool awaiting)])
+  ("expires",get config "expires"),("last_contact",contact)] ++ linkFields current)
 createPairing :: Bridge -> Value -> IO Value
 createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
  require (current==Null) 409 "Revoke the existing pairing before creating another"
@@ -138,7 +149,7 @@ createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
      config = obj [("relay",str relay),("room",get room "room"),("token",get room "desktop"),("corpora_id",get identity "id"),("private",str private),("public",str public),("secret",str secret),("expires",toJSON expires),("peer",Null),("pending",Null),("invitation",invitation)]
  saveConfig b config
  saveRelay b connection
- writeIORef (bridgeError b) ""
+ writeIORef (bridgeLink b) Connecting
  pure (config,obj [("qr",invitation)])
 replyFrame :: Bridge -> Value -> Text -> Value -> IO Value
 replyFrame b config ident value = do
@@ -181,7 +192,7 @@ deleteRoom config = (request (at config "relay") ("/api/rooms/"<>at config "room
 revokeBridge :: Bridge -> Bool -> IO Value
 revokeBridge b notify = do
  previous <- modifyMVar (bridgeConfig b) $ \config -> saveConfig b Null >> pure (Null,config)
- writeIORef (bridgeError b) ""
+ writeIORef (bridgeLink b) Unpaired
  writeIORef (bridgeContact b) Null
  deleted <- if previous==Null then pure (Bool True) else if notify then Bool <$> deleteRoom previous else pure Null
  pure (obj [("revoked",Bool True),("relay_deleted",deleted)])
@@ -287,9 +298,9 @@ runBridge b = loop 1
  loop delay = do
   config <- readMVar (bridgeConfig b)
   if config==Null then Clock.nextTick clock >> loop 1 else do
-   bracket_ (writeIORef (bridgeAwaitingBrowser b) True) (writeIORef (bridgeAwaitingBrowser b) False) (awaitBrowser (bridgeCrypto b))
+   bracket_ (writeIORef (bridgeLink b) AwaitingBrowser) (writeIORef (bridgeLink b) Connecting) (awaitBrowser (bridgeCrypto b))
    result <- try $ bracket (openSocket (cryptoClock (bridgeCrypto b)) config) closeSocket $ \client -> do
-    writeIORef (bridgeError b) ""
+    writeIORef (bridgeLink b) Connected
     seconds >>= writeIORef (bridgeContact b) . toJSON
     let receive = do
          active <- modifyMVar (bridgeConfig b) $ \current -> if at current "room"/=at config "room" then pure (current,False) else do
@@ -315,7 +326,6 @@ runBridge b = loop 1
             forM_ reply (\v -> void (socketCall client (SendFrame v)))
             void (socketCall client (AckMessage (get incoming "id")))
             seconds >>= writeIORef (bridgeContact b) . toJSON
-            writeIORef (bridgeError b) ""
             pure updated
           receive
     race_ receive (awaitNoBrowser (bridgeCrypto b))
@@ -323,7 +333,7 @@ runBridge b = loop 1
     Right () -> loop 1
     Left (e::SomeException) -> do
      rethrowAsync e
-     writeIORef (bridgeError b) "Relay disconnected. Reconnecting; local CORPORA remains available."
+     writeIORef (bridgeLink b) (Failing "Relay disconnected. Reconnecting; local CORPORA remains available.")
      Clock.after clock (Clock.seconds delay)
      loop (min 30 (delay*2))
 
