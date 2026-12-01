@@ -108,8 +108,8 @@ repository = do
    let runtime=takeDirectory (takeDirectory (takeDirectory executable))
    assets <- doesFileExist (runtime</>"app/shell/index.html")
    canonicalizePath (if assets then runtime else if here then cwd else runtime)
-idleReportPulses :: Integer
-idleReportPulses = 10
+idleReportTimeout :: Clock.Duration
+idleReportTimeout = Clock.seconds 5
 
 hostMain :: FilePath -> [String] -> IO ()
 hostMain root args = do
@@ -152,7 +152,7 @@ hostMain root args = do
              Just _ -> Nothing
              Nothing -> Just problem
             reportIdle action = do
-             result <- tryJust synchronous (Clock.within (serviceClock (hostService host)) idleReportPulses action)
+             result <- tryJust synchronous (Clock.within (serviceClock (hostService host)) idleReportTimeout action)
              reply $ case result of
               Right (Just True) -> Update.Quiet
               Right (Just False) -> Update.Busy

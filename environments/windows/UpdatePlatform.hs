@@ -121,7 +121,7 @@ candidateMessage candidate@(Candidate clock _ _ output) = race exited (hGetLine 
  where
  exited = do
   alive <- candidateAlive candidate
-  when alive (Clock.after clock 1 >> exited)
+  when alive (Clock.nextTick clock >> exited)
 
 candidateAlive :: Candidate -> IO Bool
 candidateAlive (Candidate _ child _ _) = withProcessHandle child $ \state -> case state of
@@ -151,6 +151,6 @@ waitForJobExit clock child = do
        OpenExtHandle _ job -> jobEmpty job
        ClosedHandle _ -> pure True
        OpenHandle _ -> fail "Windows process has no owned job"
-      unless empty (Clock.after clock 1 >> awaitEmpty)
+      unless empty (Clock.nextTick clock >> awaitEmpty)
  awaitEmpty
  waitForProcess child

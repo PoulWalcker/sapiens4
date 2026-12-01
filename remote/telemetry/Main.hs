@@ -20,15 +20,15 @@ main = do
  collector <- newCollector config
  let listening = setHost (fromString (bindAddress config)) (setPort (listenPort config) defaultSettings)
      settings = setInstallShutdownHandler installShutdown $ setGracefulShutdownTimeout (Just 5) listening
-     flushExpired pulse = when (pulse `mod` flushPulses == 0) $ do
+     flushExpired pulse = when (Clock.every flushInterval pulse) $ do
       now <- getPOSIXTime
       flushCollector collector (due config now)
  (bracket Clock.start Clock.stop $ \clock ->
    bracket (Clock.subscribe clock flushExpired) cancel $ \_ -> runSettings settings (collectorApplication collector))
   `finally` flushCollector collector (const True)
 
-flushPulses :: Integer
-flushPulses = 2
+flushInterval :: Clock.Duration
+flushInterval = Clock.seconds 1
 
 installShutdown :: IO () -> IO ()
 installShutdown action = do

@@ -54,10 +54,10 @@ data ServerProcess = ServerProcess
 
 data HostPaths = HostPaths { dataPath :: FilePath, runtimePath :: FilePath }
 
-errorDrainPulses, gracefulStopPulses, forcedStopPulses :: Integer
-errorDrainPulses = 1
-gracefulStopPulses = 20
-forcedStopPulses = 10
+errorDrainTimeout, gracefulStopTimeout, forcedStopTimeout :: Clock.Duration
+errorDrainTimeout = Clock.milliseconds 500
+gracefulStopTimeout = Clock.seconds 10
+forcedStopTimeout = Clock.seconds 5
 
 desktopArgs :: [String] -> [String]
 desktopArgs = concatMap split
@@ -137,7 +137,7 @@ launchHost host command = mask $ \restore -> do
         Right _ -> (forever (hGetLine output >>= \line -> forM_ (stripPrefix "UPDATE: " line) (writeChan reply))) `catch` \(_ :: IOException) -> pure ()
     writeIORef (serverProcess host) (Just owned {outputReader=Just drain,errorReader=Just collect})
     restore (takeMVar readiness >>= either (\e -> do
-      void (Clock.within (hostPulse host) errorDrainPulses (waitCatch collect))
+      void (Clock.within (hostPulse host) errorDrainTimeout (waitCatch collect))
       bytes <- readIORef recent
       unless (BS.null bytes) $ handle (\(_ :: IOException) -> pure ()) $ do
         folder <- configDirectory
@@ -166,7 +166,7 @@ watchHost host recover = mask_ $ do
       signaled root = (==ProcessExited) <$> pollProcess root
       awaitExit = do
         exited <- poll
-        unless exited (Clock.after (hostPulse host) 1 >> awaitExit)
+        unless exited (Clock.nextTick (hostPulse host) >> awaitExit)
   observer <- async $ do
     result <- try awaitExit
     recover $ case result of
@@ -192,10 +192,10 @@ stopServer server = mask_ $ do
     stop = do
       let input = processInput server
       (hPutStrLn input hostStopLine >> hFlush input >> hClose input) `catch` \(_ :: IOException) -> pure ()
-      result <- Clock.within (serverPulse server) gracefulStopPulses (waitForJobExit (serverPulse server) (processHandle server))
+      result <- Clock.within (serverPulse server) gracefulStopTimeout (waitForJobExit (serverPulse server) (processHandle server))
       when (isNothing result) $ do
         terminateProcess (processHandle server)
-        confirmed <- Clock.within (serverPulse server) forcedStopPulses (waitForJobExit (serverPulse server) (processHandle server))
+        confirmed <- Clock.within (serverPulse server) forcedStopTimeout (waitForJobExit (serverPulse server) (processHandle server))
         when (isNothing confirmed) $ ioError $ userError "The application server could not be stopped"
       pure (result == Just ExitSuccess)
 

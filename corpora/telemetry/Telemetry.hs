@@ -46,9 +46,9 @@ queueLimit, requestTimeoutMicros :: Int
 queueLimit = 100
 requestTimeoutMicros = 10 * 1000000
 
-consentNoticePulses, requestPulses :: Integer
-consentNoticePulses = 2
-requestPulses = 20
+consentNoticeTimeout, requestTimeout :: Clock.Duration
+consentNoticeTimeout = Clock.seconds 1
+requestTimeout = Clock.seconds 10
 startupConsentOption :: String
 startupConsentOption = "--telemetry-consent"
 
@@ -176,7 +176,7 @@ originPath :: B.ByteString
 originPath = BC.pack "/"
 
 notifyConsentOff :: Telemetry -> IO ()
-notifyConsentOff telemetry = void $ Clock.within (pulse telemetry) consentNoticePulses $ do
+notifyConsentOff telemetry = void $ Clock.within (pulse telemetry) consentNoticeTimeout $ do
  (active,epoch) <- atomically $ (,) <$> reporting telemetry <*> readTVar (consentEpoch telemetry)
  when active $ do
   installation <- installationFor telemetry epoch
@@ -273,7 +273,7 @@ post telemetry epoch body = case origin telemetry of
        , requestHeaders=[("Content-Type","application/json")]
        , responseTimeout=responseTimeoutMicro requestTimeoutMicros, redirectCount=0
        , checkResponse = \_ _ -> pure () }
-  let send = Clock.within (pulse telemetry) requestPulses $ (do
+  let send = Clock.within (pulse telemetry) requestTimeout $ (do
        active <- atomically $ permitted telemetry epoch
        if not active then pure Unavailable else withResponse outgoing (manager telemetry) $ \response -> do
         let code = statusCode (responseStatus response)

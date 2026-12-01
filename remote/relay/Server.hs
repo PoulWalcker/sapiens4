@@ -48,7 +48,7 @@ newRelay repo path admin url beta = do
  approved <- origin (str url)
  clock <- Clock.start
  store <- Migrations.openRelay path `onException` Clock.stop clock
- cleanup <- Clock.subscribe clock (\tick -> when (tick `mod` 120==0) (A.transaction store (seconds >>= expire store)))
+ cleanup <- Clock.subscribe clock (\tick -> when (Clock.every (Clock.seconds 60) tick) (A.transaction store (seconds >>= expire store)))
   `onException` (A.closeStore store `finally` Clock.stop clock)
  let close = cancel cleanup >> (A.closeStore store `finally` Clock.stop clock)
  Relay store clock close approved admin beta repo <$> newMVar M.empty <*> newMVar 0

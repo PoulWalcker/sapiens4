@@ -76,7 +76,7 @@ tools =
     let limit = let n = int (get args "limit") in if n <= 0 then 10 else min 50 n
         settle remaining = do
          state <- within endpoint args "GET" "/api/state" Nothing
-         if any (working owner) (items state "turns") && remaining > 0 then Clock.after clock 2 >> settle (remaining - 1) else pure state
+         if any (working owner) (items state "turns") && remaining > 0 then Clock.after clock (Clock.seconds 1) >> settle (remaining - 1) else pure state
     state <- settle (max 0 (min 120 (int (get args "wait"))))
     let own = [select ["id","status","input","output","error","created"] turn | turn <- items state "turns", at turn "agent" == owner]
     pure (arr (drop (length own - limit) own))

@@ -103,8 +103,8 @@ storageMode :: StorageChoice -> String
 storageMode StartNew = "new"
 storageMode _ = "existing"
 
-serverReadyPulses :: Integer
-serverReadyPulses = 70
+serverReadyTimeout :: Clock.Duration
+serverReadyTimeout = Clock.seconds 35
 
 awaitServerAddress :: Clock.Clock -> Handle -> IO URI
 awaitServerAddress clock output = await False
@@ -112,7 +112,7 @@ awaitServerAddress clock output = await False
  await opening = do
   let next = hIsEOF output >>= \ended -> if ended then storageError startupMessage else hGetLine output
   let notReady = storageError "The application server did not become ready within 35 seconds."
-  line <- if opening then next else Clock.within clock serverReadyPulses next >>= maybe notReady pure
+  line <- if opening then next else Clock.within clock serverReadyTimeout next >>= maybe notReady pure
   case stripPrefix startupErrorPrefix line of
    Just encoded -> storageError (either (\problem -> startupMessage ++ " " ++ problem) id (eitherDecodeStrict $ TE.encodeUtf8 $ T.pack encoded))
    Nothing | line==openingStorage -> await True

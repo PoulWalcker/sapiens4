@@ -111,7 +111,7 @@ sendUpdateCommand clock commandLock input replies reader command = withMVar comm
      response = race (waitCatch reader) awaitReply
  outcome <- case command of
   PrepareReady -> Just <$> response
-  _ -> Clock.within clock hostReplyPulses response
+  _ -> Clock.within clock hostReplyTimeout response
  case outcome of
   Just (Right reply) -> pure (parseHostReply reply)
   Just (Left _) -> fail "Application server exited during update coordination"
@@ -141,7 +141,7 @@ updateAndRestart handoff directories = do
     (do
       unmask $ do
        showPreparing handoff
-       await listenPulses coordinator CoordinatorListening
+       await listenTimeout coordinator CoordinatorListening
        (quiet >> savePreferences handoff) `onException` void (tryUpdate (commandHost handoff Resume))
        stopHost handoff
       candidateOwnership coordinator True)
@@ -376,7 +376,7 @@ runCandidate clock root pending = mask $ \restore -> withCandidate clock (versio
  [ ("SAPIENS_UPDATE_ATTEMPT",attemptName (attempt pending)),("SAPIENS_DATA_DIR",dataRoot (roots pending))
  , ("SAPIENS_CONFIG_DIR",configRoot (roots pending)) ] $ \candidate -> do
   (do
-   restore (await readyPulses candidate CandidateReady)
+   restore (await readyTimeout candidate CandidateReady)
    alive <- candidateAlive candidate
    unless alive (fail "Candidate exited before commit")
    state <- readUpdateState root
@@ -386,17 +386,17 @@ runCandidate clock root pending = mask $ \restore -> withCandidate clock (versio
    `onException` (tryUpdate (candidateOwnership candidate False) >>= either (throwIO . CandidateNotJoined) pure)
   restore $ do
    sendCandidate candidate (renderCoordinatorMessage Commit)
-   await activePulses candidate CandidateActive
+   await activeTimeout candidate CandidateActive
 
-hostReplyPulses, listenPulses, readyPulses, activePulses :: Integer
-hostReplyPulses = 30
-listenPulses = 30
-readyPulses = 7200
-activePulses = 120
+hostReplyTimeout, listenTimeout, readyTimeout, activeTimeout :: Clock.Duration
+hostReplyTimeout = Clock.seconds 15
+listenTimeout = Clock.seconds 15
+readyTimeout = Clock.seconds 3600
+activeTimeout = Clock.seconds 60
 
-await :: Integer -> Candidate -> Milestone -> IO ()
-await ticks candidate milestone =
- Clock.within (candidateClock candidate) ticks loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
+await :: Clock.Duration -> Candidate -> Milestone -> IO ()
+await limit candidate milestone =
+ Clock.within (candidateClock candidate) limit loop >>= maybe (fail ("Timed out waiting for " ++ expected)) pure
  where
  expected = renderMilestone milestone
  loop = do

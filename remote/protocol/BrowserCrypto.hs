@@ -24,8 +24,8 @@ data BrowserCrypto = BrowserCrypto
 newBrowserCrypto :: Clock.Clock -> IO BrowserCrypto
 newBrowserCrypto clock = BrowserCrypto <$> newTVarIO 0 <*> newTVarIO M.empty <*> newTVarIO M.empty <*> pure clock
 
-windowAnswerPulses :: Integer
-windowAnswerPulses = 30
+windowAnswerTimeout :: Clock.Duration
+windowAnswerTimeout = Clock.seconds 15
 
 windowRequired :: APIError
 windowRequired = APIError 503 "Keep a Sapiens4 window open for remote control."
@@ -60,7 +60,7 @@ browserCall crypto operation input = mask $ \restore -> do
   writeTVar (cryptoPending crypto) (M.insert identity (PendingCrypto owner answer) pending)
   writeTQueue queue (obj [("id",str identity),("operation",str operation),("input",input)])
   pure (identity,answer)
- result <- restore (Clock.within (cryptoClock crypto) windowAnswerPulses (atomically $ takeTMVar answer))
+ result <- restore (Clock.within (cryptoClock crypto) windowAnswerTimeout (atomically $ takeTMVar answer))
   `finally` atomically (modifyTVar' (cryptoPending crypto) (M.delete identity))
  maybe (throwIO windowRequired) (either throwIO pure) result
 

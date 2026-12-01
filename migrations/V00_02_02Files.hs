@@ -68,7 +68,7 @@ atomicBytes path bytes = do
 #ifdef mingw32_HOST_OS
    let locked e = isPermissionError e
        publish clock attempt = renameFile tmp path `catch` \(e::IOException) ->
-         if locked e && attempt < renameAttempts then Clock.after clock 1 >> publish clock (attempt+1) else throwIO e
+         if locked e && attempt < renameAttempts then Clock.nextTick clock >> publish clock (attempt+1) else throwIO e
    renameFile tmp path `catch` \(e::IOException) ->
      if locked e then bracket Clock.start Clock.stop (\clock -> publish clock 1) else throwIO e
 #else

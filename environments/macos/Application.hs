@@ -168,8 +168,8 @@ withServerHandle process action = withMVar (waitpidLock process) $ \_ -> withPro
 exited :: ProcessID -> IO Bool
 exited pid = (/=0) <$> throwErrnoIfMinus1Retry "waitid" (processExited pid)
 
-processListPulses :: Integer
-processListPulses = 4
+processListTimeout :: Clock.Duration
+processListTimeout = Clock.seconds 2
 
 data PageLocation = PageLocation Text Text
 
@@ -193,7 +193,7 @@ serverProcesses server = withServerHandle (serverHandle server) $ \state -> case
                 racedExit <- exited pid
                 unless racedExit (ioError (userError "The application server no longer owns its session."))
         let session=serverSession server
-        result <- Clock.within (serverPulse server) processListPulses (readProcessWithExitCode "/bin/ps" ["-axo","pid=,stat="] "")
+        result <- Clock.within (serverPulse server) processListTimeout (readProcessWithExitCode "/bin/ps" ["-axo","pid=,stat="] "")
         pids <- case result of
             Just (ExitSuccess,output,_) -> pure [p | line <- lines output, [raw,status] <- [words line], 'Z' `notElem` status, Just p <- [readMaybe raw]]
             _ -> ioError (userError "Could not enumerate the application server session.")
@@ -210,20 +210,20 @@ killServerGroup process = withServerHandle process $ \state -> case state of
             when (group==pid) (signalProcessGroup sigKILL group)
     _ -> pure ()
 
-gracefulStopPulses, forcedStopPulses, workspaceLoadPulses :: Integer
-gracefulStopPulses = 20
-forcedStopPulses = 10
-workspaceLoadPulses = 70
+gracefulStopTimeout, forcedStopTimeout, workspaceLoadDelay :: Clock.Duration
+gracefulStopTimeout = Clock.seconds 10
+forcedStopTimeout = Clock.seconds 5
+workspaceLoadDelay = Clock.seconds 35
 
 stopServer :: ServerProcess -> IO Bool
 stopServer server = mask_ $ do
-    graceful <- Clock.within (serverPulse server) gracefulStopPulses $ do
+    graceful <- Clock.within (serverPulse server) gracefulStopTimeout $ do
         sent <- (hPutStrLn input hostStopLine >> hFlush input >> pure True) `catch` (\(_ :: IOException) -> pure False)
         close input
-        let await = serverExited process >>= \ended -> unless ended (Clock.after (serverPulse server) 1 >> await)
+        let await = serverExited process >>= \ended -> unless ended (Clock.nextTick (serverPulse server) >> await)
         await
         pure sent
-    confirmed <- Clock.within (serverPulse server) forcedStopPulses $ do
+    confirmed <- Clock.within (serverPulse server) forcedStopTimeout $ do
         signal (killServerGroup process)
         let sweep clean = do
                 owned <- serverProcesses server
@@ -233,7 +233,7 @@ stopServer server = mask_ $ do
                             session <- processSession pid
                             when (session==root) (signal (signalProcess sigKILL pid))
                         _ -> pure ()
-                    Clock.after (serverPulse server) 1
+                    Clock.nextTick (serverPulse server)
                     sweep False
         cleanSession <- sweep True
         code <- waitForProcess process
@@ -690,7 +690,7 @@ installServer application readyAddress guestScript directory = do
         installClientPreferences application view readyAddress directory
         loadURL view readyAddress
         attempt <- readIORef (attemptNumber application)
-        worker <- async $ Clock.after (pulse application) workspaceLoadPulses >> postAttempt application attempt (do
+        worker <- async $ Clock.after (pulse application) workspaceLoadDelay >> postAttempt application attempt (do
             selection <- readIORef (selectedRoot application)
             when (selection==Just directory) $
                 recoverStartup application "Your workspace did not load within 35 seconds. Your saved storage selection is unchanged.")

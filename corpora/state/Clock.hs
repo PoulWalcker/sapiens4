@@ -1,4 +1,4 @@
-module Clock (Clock, start, stop, subscribe, after, within) where
+module Clock (Clock, Duration, seconds, milliseconds, start, stop, subscribe, after, nextTick, within, every) where
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
@@ -6,6 +6,17 @@ import Control.Monad
 import GHC.Clock
 
 data Clock = Clock (TChan Integer) (Async ())
+
+newtype Duration = Duration Integer
+
+seconds :: Integer -> Duration
+seconds n = Duration (n * 1000000000)
+
+milliseconds :: Integer -> Duration
+milliseconds n = Duration (n * 1000000)
+
+beats :: Duration -> Integer
+beats (Duration nanos) = max 1 ((nanos + periodNanos - 1) `div` periodNanos)
 
 periodNanos :: Integer
 periodNanos = 500000000
@@ -37,8 +48,17 @@ subscribe (Clock ticks _) action = do
    latest first
   action tick
 
-after :: Clock -> Integer -> IO ()
-after (Clock ticks _) count = do
+after :: Clock -> Duration -> IO ()
+after clock = afterBeats clock . beats
+
+nextTick :: Clock -> IO ()
+nextTick clock = afterBeats clock 1
+
+every :: Duration -> Integer -> Bool
+every duration tick = tick `mod` beats duration == 0
+
+afterBeats :: Clock -> Integer -> IO ()
+afterBeats (Clock ticks _) count = do
  channel <- atomically (dupTChan ticks)
  first <- atomically (readTChan channel)
  let wait = do
@@ -46,5 +66,5 @@ after (Clock ticks _) count = do
       when (tick < first + count - 1) wait
  when (count > 1) wait
 
-within :: Clock -> Integer -> IO a -> IO (Maybe a)
-within clock count action = either (const Nothing) Just <$> race (after clock count) action
+within :: Clock -> Duration -> IO a -> IO (Maybe a)
+within clock duration action = either (const Nothing) Just <$> race (after clock duration) action

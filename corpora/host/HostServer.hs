@@ -158,11 +158,10 @@ openLocal clock gate reporterRef browser startWorkers choice root requested mana
          reporter <- readIORef (serviceTelemetry service)
          forM_ reporter $ \telemetry -> Telemetry.emit telemetry Telemetry.AppStarted
          when (choice==StartNew) (emitTelemetry service Telemetry.CorporaCreated)
-         let ticksPerMinute = 120
-             heartbeatTicks = ticksPerMinute * round (Telemetry.heartbeatInterval / 60)
-         task <- Clock.subscribe clock $ \tick -> when (tick `mod` ticksPerMinute==0) $
+         let heartbeatEvery = Clock.seconds (60 * round (Telemetry.heartbeatInterval / 60))
+         task <- Clock.subscribe clock $ \tick -> when (Clock.every (Clock.seconds 60) tick) $
           forM_ reporter $ \telemetry -> do
-           when (tick `mod` heartbeatTicks==0) (Telemetry.emit telemetry Telemetry.PulseId)
+           when (Clock.every heartbeatEvery tick) (Telemetry.emit telemetry Telemetry.PulseId)
            Telemetry.requestFlush telemetry
          modifyMVar_ heartbeat (const (pure (Just task)))
         startBridge bridge
@@ -242,8 +241,8 @@ watchSnapshotFiles s = do
        when (old/=current) (notifyChange s)
  bracket (Clock.subscribe (serviceClock s) sample) cancel wait
 
-updatePulses :: Integer
-updatePulses = 120
+updateInterval :: Clock.Duration
+updateInterval = Clock.seconds 60
 
 updatesSocket :: Service -> WS.ServerApp
 updatesSocket s pending = do
@@ -255,7 +254,7 @@ updatesSocket s pending = do
       revision <- readTVarIO (serviceRevision s)
       WS.sendTextData conn (encode revision)
       send revision
-     send previous = Clock.within (serviceClock s) updatePulses (changed previous) >>= maybe (pulse previous) publish
+     send previous = Clock.within (serviceClock s) updateInterval (changed previous) >>= maybe (pulse previous) publish
  bracket_ (count (+1)) (count (subtract 1)) $ WS.withPingThread conn 25 (pure ()) $
   race_ (send (-1)) (void (WS.receiveDataMessage conn))
 

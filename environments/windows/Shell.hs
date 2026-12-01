@@ -45,9 +45,9 @@ import qualified Data.ByteString.Lazy as L
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 
-preferencesFlushPulses, workspaceLoadPulses :: Integer
-preferencesFlushPulses = 20
-workspaceLoadPulses = 70
+preferencesFlushTimeout, workspaceLoadDelay :: Clock.Duration
+preferencesFlushTimeout = Clock.seconds 10
+workspaceLoadDelay = Clock.seconds 35
 
 fileScheme :: String -> Bool
 fileScheme scheme = case scheme of
@@ -144,7 +144,7 @@ desktopSession memory probe args host configRoot = do
                   let flushScript = "window.dispatchEvent(new CustomEvent('sapiens-preferences-flush',{detail:" ++ jsonString nonce ++ "}))"
                       export = readIORef shellRef >>= mapM_ (\view -> execute memory view flushScript (const (pure ())))
                   postUpdate hwnd export
-                  saved <- Clock.within (hostPulse host) preferencesFlushPulses (takeMVar preferencesFlushed)
+                  saved <- Clock.within (hostPulse host) preferencesFlushTimeout (takeMVar preferencesFlushed)
                   case saved of
                     Just (Right ()) -> writeIORef preferenceFlushNonce Nothing
                     _ -> fail "Native preferences could not be saved; update cancelled."
@@ -326,7 +326,7 @@ desktopSession memory probe args host configRoot = do
             writeIORef selectedRoot (Just (dataDirectory selected,url))
             watchHost selected (post . current . recoverStartup)
             preparing <- Update.preparingUpdate
-            unless preparing $ async (Clock.after (hostPulse host) workspaceLoadPulses >> post (current $ do
+            unless preparing $ async (Clock.after (hostPulse host) workspaceLoadDelay >> post (current $ do
               selection <- readIORef selectedRoot
               when (selection==Just (dataDirectory selected,url)) $
                 recoverStartup "Your workspace did not load within 35 seconds. Your saved storage selection is unchanged.")) >>= writeIORef workerRef . Just
@@ -534,7 +534,7 @@ desktopSession memory probe args host configRoot = do
                   writeIORef starting False
                 Right True -> post $ active $ do
                   timer <- async $ do
-                    Clock.after (hostPulse host) workspaceLoadPulses
+                    Clock.after (hostPulse host) workspaceLoadDelay
                     failed "Sapiens4 did not finish loading the storage screen within 35 seconds."
                   writeIORef workerRef (Just timer)
                   newViewWhile valid memory hwnd shellProfile

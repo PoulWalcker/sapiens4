@@ -129,8 +129,8 @@ launchVersion root version args = do
 updateAttemptVariable :: String
 updateAttemptVariable = "SAPIENS_UPDATE_ATTEMPT"
 
-candidateExitPulses :: Integer
-candidateExitPulses = 20
+candidateExitTimeout :: Clock.Duration
+candidateExitTimeout = Clock.seconds 10
 
 data Candidate = Candidate Clock.Clock ProcessHandle ProcessID Handle Handle
 
@@ -171,13 +171,13 @@ candidateOwnership (Candidate clock child pid _ _) commit = unless commit $ do
       void (waitForProcess child)
       let wait = do
            alive <- catchJust (guard . isDoesNotExistError) (signalProcessGroup nullSignal pid >> pure True) (const (pure False))
-           when alive (Clock.after clock 1 >> wait)
+           when alive (Clock.nextTick clock >> wait)
       wait
  absent (signalProcessGroup sigTERM pid)
- done <- Clock.within clock candidateExitPulses join
+ done <- Clock.within clock candidateExitTimeout join
  when (done == Nothing) $ do
   absent (signalProcessGroup sigKILL pid)
-  joined <- Clock.within clock candidateExitPulses join
+  joined <- Clock.within clock candidateExitTimeout join
   when (joined == Nothing) (fail "Candidate process group did not exit")
 
 watchCoordinator :: IO ()
