@@ -22,6 +22,12 @@ respondError :: IO Response -> IO Response
 respondError action = action `catches`
  [Handler (\(APIError n msg) -> pure (jsonResponse n (obj [("error",str msg)]))),
   Handler (\(e::IOException) -> pure (jsonResponse 500 (obj [("error",str (T.pack (displayException e)))])))]
+jsonMediaType :: B.ByteString
+jsonMediaType = "application/json"
+
+jsonRequest :: Request -> Bool
+jsonRequest req = (B.takeWhile (/=59) <$> lookup hContentType (requestHeaders req)) == Just jsonMediaType
+
 bodyObject :: Clock.Clock -> Int -> Request -> IO Value
 bodyObject clock maximumSize req = do
  validated (validateContentLength maximumSize (lookup hContentLength (requestHeaders req)))
