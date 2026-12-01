@@ -208,7 +208,7 @@ cancelRecording s a recording = do
   forM_ (filter (not . boolean . (`get` "sent")) parts) $ \row -> do
    let audio = T.unpack (at row "value")
    removeIfPresent audio
-   void (try (removeDirectory (takeDirectory audio)) :: IO (Either IOException ()))
+   removeIfEmpty (takeDirectory audio)
  pure (obj [("recording",str recording),("cancelled",arr (map (`get` "id") drafts))])
 
 -- | Try a failed transcription again: the voice message goes back to "pending" and the
@@ -256,6 +256,9 @@ readIfPresent path = doesFileExist path >>= \exists -> if exists then BS.readFil
 
 removeIfPresent :: FilePath -> IO ()
 removeIfPresent path = doesFileExist path >>= \exists -> when exists (removeFile path)
+
+removeIfEmpty :: FilePath -> IO ()
+removeIfEmpty dir = doesDirectoryExist dir >>= \exists -> when exists (listDirectory dir >>= \entries -> when (null entries) (removeDirectory dir))
 
 -- | Background transcription. Voice messages saved as "pending" are sent, one at a time, to
 -- whisper-server on this computer (the audio never leaves it); the text is saved on the
