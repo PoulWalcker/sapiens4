@@ -13,7 +13,6 @@ import Data.String as S
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
-import Effect.Exception as E
 import Foreign.Object as O
 import Sapiens.BrowserNative as N
 import Sapiens.Data as D
@@ -33,7 +32,7 @@ install arguments = do
       root = D.str $ arg 1
       saved = toObject $ arg 2
       token = D.str $ arg 3
-  when (top && D.s "origin" environment == D.s "origin" (N.parseURL (N.BaseURL "") address)) $ void $ E.try do
+  when (top && D.s "origin" environment == D.s "origin" (N.parseURL (N.BaseURL "") address)) do
     let notify key value = when (allowed key) $ N.nativeMessage $ D.json {clientPreferences: {key, value}}
         preferenceKeys = A.filter allowed <$> N.storageKeys
         publish = preferenceKeys >>= traverse_ (\key -> N.storageRead key >>= notify key)
@@ -46,9 +45,9 @@ install arguments = do
     when (restored /= token) $ for_ saved \values -> do
       keys <- preferenceKeys
       traverse_ N.storageRemove $ A.filter (\key -> not (O.member key values)) keys
-      let restore (Tuple key value) = when (allowed key) $ void $ N.storageWrite (N.StorageKey key) $ D.str value
-      traverse_ restore (O.toUnfoldable values :: Array (Tuple String Json))
-      N.sessionWrite (N.StorageKey "s4.native.restore") token
+      let restore (Tuple key value) = if allowed key then N.storageWrite (N.StorageKey key) (D.str value) else pure true
+      written <- traverse restore (O.toUnfoldable values :: Array (Tuple String Json))
+      when (A.all identity written) $ N.sessionWrite (N.StorageKey "s4.native.restore") token
     N.observeStorage \(N.StorageKey key) value -> notify key value
     publish
     void $ N.subscribe (N.EventSource "window") "sapiens-preferences-ready" $ const publish
