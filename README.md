@@ -5,6 +5,7 @@ Local AI agents with chat, tasks, files and computer access.
 - [macOS](environments/macos/README.md) · [Windows](environments/windows/README.md) · [Linux](environments/linux/README.md)
 - [Remote control and pairing](docs/remote.md)
 - [Models, data and configuration](docs/reference.md)
+- [Voice messages](docs/voice.md)
 - [Tests](docs/testing.md) · [Contributing](docs/contributing.md)
 
 ## Run from source

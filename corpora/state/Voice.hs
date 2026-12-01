@@ -1,7 +1,4 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Voice messages. Audio streams in as short pieces (about 2 s each) and is cut
--- into voice messages of up to one minute. The decisions are pure functions;
--- 'receivePiece' is the adapter that reads and writes files.
 module Voice
  ( Pcm, pcmBytes, pcmFromWav, wavFromPcm
  , Progress(..), Cut(..), PiecePlan(..), startProgress, planPiece
@@ -42,14 +39,12 @@ import qualified Store as DB
 
 sampleRate, bytesPerSecond, pieceLimit, messageLimit, minimumTail, maxParts :: Int
 sampleRate = 16000
-bytesPerSecond = sampleRate * 2        -- 16-bit mono
-pieceLimit = 5 * bytesPerSecond        -- one streamed piece: at most 5 s
-messageLimit = 60 * bytesPerSecond     -- one voice message: at most 1 minute
-minimumTail = bytesPerSecond `div` 2   -- a final scrap under 0.5 s is dropped
-maxParts = 60                          -- recordings stop at 60 minutes
+bytesPerSecond = sampleRate * 2
+pieceLimit = 5 * bytesPerSecond
+messageLimit = 60 * bytesPerSecond
+minimumTail = bytesPerSecond `div` 2
+maxParts = 60
 
--- | Raw 16 kHz mono 16-bit audio. Only 'pcmFromWav' can build one, so a 'Pcm'
--- is always in the format Whisper expects.
 newtype Pcm = Pcm BS.ByteString
 
 pcmBytes :: Pcm -> BS.ByteString
@@ -79,12 +74,8 @@ wavFromPcm pcm = BL.toStrict $ BB.toLazyByteString $ mconcat
  w32 = BB.word32LE . fromIntegral
  w16 = BB.word16LE . fromIntegral
 
--- | Where a recording stands: the next piece we expect, the next voice message
--- number, how many audio bytes wait for the next cut, and whether it has ended.
 data Progress = Progress { nextPiece :: Int, nextPart :: Int, buffered :: Int, finished :: Bool } deriving (Eq, Show)
 
--- | Strict reading of saved progress: every field must be present with the right type
--- (aeson refuses a fractional or out-of-range Int). Nothing is defaulted.
 instance FromJSON Progress where
  parseJSON = withObject "voice progress" $ \o ->
   Progress <$> o .: "next_piece" <*> o .: "next_part" <*> o .: "buffered" <*> o .: "finished"
@@ -92,12 +83,10 @@ instance FromJSON Progress where
 startProgress :: Progress
 startProgress = Progress 0 0 0 False
 
--- | A finished voice message: its number and how many buffered bytes it takes.
 data Cut = Cut { cutPart :: Int, cutBytes :: Int } deriving (Eq, Show)
 
 data PiecePlan = DuplicatePiece | AppendPiece Progress [Cut] deriving (Eq, Show)
 
--- | Decide what one incoming piece does. Pure: no files, no clock.
 planPiece :: Progress -> Int -> Bool -> Int -> Either Text PiecePlan
 planPiece progress index final size
  | index < nextPiece progress = Right DuplicatePiece
@@ -129,8 +118,6 @@ receivePiece s a d = do
  progress <- readProgress s (VoiceRecording a recording)
  case planPiece progress index final (BS.length (pcmBytes pcm)) of
   Left problem -> failure 409 problem
-  -- The phone resent a piece because the first reply was lost: answer with the voice
-  -- messages that piece created the first time, so the phone still learns their ids.
   Right DuplicatePiece -> do
    notePiece s (VoiceRecording a recording) (finished progress)
    reply recording True . filter (createdBy index) <$> recordingParts s a recording
@@ -152,8 +139,6 @@ receivePiece s a d = do
  reply recording duplicate rows = obj [("recording",str recording),("duplicate",Bool duplicate),("messages",arr rows)]
  createdBy i v = draftable v && get v "piece" == num i
 
--- | Save one finished voice message, exactly once. If this recording already has this part
--- (a retry after a crash), the saved row is reused instead of creating a duplicate.
 saveCut :: Service -> Text -> Text -> Int -> [Value] -> ([Value], BS.ByteString) -> Cut -> IO ([Value], BS.ByteString)
 saveCut s a recording piece saved (rows, audio) cut = do
  let (part, rest) = BS.splitAt (cutBytes cut) audio
@@ -170,26 +155,18 @@ saveCut s a recording piece saved (rows, audio) cut = do
    DB.saveAttachment s row
    pure (row : rows, rest)
 
--- | Every saved voice message of one recording.
 recordingParts :: Service -> Text -> Text -> IO [Value]
 recordingParts s a recording = filter (\v -> at v "kind" == "voice" && at v "recording" == recording) <$> DB.attachments s a
 
--- | Still a draft: neither sent nor cancelled. Only drafts may wait in a composer, be returned
--- to a phone, or be sent; sent and cancelled voice messages must never come back.
 draftable :: Value -> Bool
 draftable v = get v "sent" /= Bool True && get v "cancelled" /= Bool True
 
 validRecording :: Text -> IO ()
 validRecording recording = require (T.length recording == 36 && T.all (\c -> isHexDigit c || c == '-') recording) 400 "Invalid voice recording id"
 
--- | Where a recording's progress and buffered audio live until it is cut.
 recordingDir :: Service -> Text -> Text -> FilePath
 recordingDir s a recording = serviceRoot s </> "uploads" </> T.unpack a </> "voice" </> T.unpack recording
 
--- | Cancel a recording (the person pressed Cancel). Every voice message of it that is still a
--- draft is marked "cancelled" (so it can never be transcribed, sent or brought back by a stale
--- device) and its audio is deleted; the recording is closed so a late piece is refused.
--- Voice messages already sent are history and stay. Safe to repeat.
 cancelRecording :: Service -> Text -> Text -> IO Value
 cancelRecording s a recording = do
  validRecording recording
@@ -211,8 +188,6 @@ cancelRecording s a recording = do
    removeIfEmpty (takeDirectory audio)
  pure (obj [("recording",str recording),("cancelled",arr (map (`get` "id") drafts))])
 
--- | Try a failed transcription again: the voice message goes back to "pending" and the
--- background worker picks it up. Only a failed voice message that is still a draft qualifies.
 retryTranscription :: Service -> Text -> Text -> IO Value
 retryTranscription s a i = do
  row <- maybe (failure 404 "Unknown voice message") pure . findId i =<< DB.attachments s a
@@ -222,16 +197,12 @@ retryTranscription s a i = do
  DB.updateAttachment s retried
  pure retried
 
--- | Audio waiting for the next cut, one file per piece number, so a new buffer never
--- overwrites the one the saved progress still points to.
 bufferFile :: FilePath -> Int -> FilePath
 bufferFile dir piece = dir </> ("buffer-" <> show piece <> ".pcm")
 
 progressJSON :: Progress -> Value
 progressJSON p = obj [("next_piece",num (nextPiece p)),("next_part",num (nextPart p)),("buffered",num (buffered p)),("finished",Bool (finished p))]
 
--- | Read saved progress strictly. Damaged or impossible state is an explicit error (logged),
--- never silently turned into zeros, because it decides piece order and voice message numbers.
 data VoiceRecording = VoiceRecording Text Text
 
 progressKey :: VoiceRecording -> Text
@@ -260,14 +231,6 @@ removeIfPresent path = doesFileExist path >>= \exists -> when exists (removeFile
 removeIfEmpty :: FilePath -> IO ()
 removeIfEmpty dir = doesDirectoryExist dir >>= \exists -> when exists (listDirectory dir >>= \entries -> when (null entries) (removeDirectory dir))
 
--- | Background transcription. Voice messages saved as "pending" are sent, one at a time, to
--- whisper-server on this computer (the audio never leaves it); the text is saved on the
--- attachment as "done", or "failed" with the reason. If Whisper is not running yet, messages
--- stay pending and are retried. The address comes from SAPIENS_WHISPER_URL
--- (default http://127.0.0.1:8178). The loop ends when the service stops.
--- The gate owns sockets for the current request; Nothing means shutdown has begun.
--- Windows socket reads must be closed before waiting for async cancellation.
--- Disable idle pooling so completed requests cannot leave untracked live sockets.
 startTranscriber :: Service -> IO (IO ())
 startTranscriber s = mask_ $ do
  gate <- newMVar (Just [])
@@ -298,7 +261,6 @@ tryTranscription = tryJust $ \problem -> case fromException problem :: Maybe Som
  Just _ -> Nothing
  Nothing -> Just problem
 
--- | Transcribe the next pending voice message. True when one was handled.
 transcribeNext :: Service -> MVar (Maybe [Socket.Socket]) -> H.Manager -> String -> IO Bool
 transcribeNext s gate manager base = do
  pending <- locked s (DB.pendingVoices s)
@@ -312,9 +274,6 @@ transcribeNext s gate manager base = do
      let outcome = case result of
           Right text -> obj [("transcript",str text),("transcript_status",str "done")]
           Left problem -> obj [("transcript_status",str "failed"),("transcript_error",str (T.pack (take 300 (show problem))))]
-     -- Whisper can take seconds; meanwhile the voice message may have been sent (and marked
-     -- "sent"). Save the transcript onto the attachment as it is now, not as it was read.
-     -- A socket interrupted by shutdown is still pending, not a failed transcription.
      saved <- withAdmission (serviceAdmission s) True $ withMVar gate $ \active -> forM_ active $ \_ -> locked s $ do
        current <- filter (\fresh -> get fresh "id" == get row "id" && draftable fresh) <$> DB.attachments s (at row "agent")
        forM_ current $ \fresh -> DB.updateAttachment s (merge fresh outcome)
@@ -324,11 +283,9 @@ transcribeNext s gate manager base = do
   Just (H.HttpExceptionRequest _ (H.ConnectionFailure _)) -> True
   _ -> False
 
--- | Product words Whisper should spell correctly, passed as its prompt (a vocabulary hint).
 vocabulary :: BS.ByteString
 vocabulary = "Sapiens4, Sapi, Sapis, ChiefSapi, CORPORA, corpora, Remote Control, relay, Utana, sapiens4.ai, Whisper, Haskell, PureScript."
 
--- | One request to whisper-server's /inference endpoint with the WAV file.
 whisper :: H.Manager -> String -> FilePath -> IO Text
 whisper manager base path = do
  request <- H.parseRequest (base <> "/inference")
@@ -337,7 +294,6 @@ whisper manager base path = do
  let status = statusCode (H.responseStatus response)
  when (status /= 200) $ failure 502 ("Whisper answered HTTP " <> T.pack (show status))
  case decode (H.responseBody response) of
-  -- Whisper returns one line per segment with leading spaces; keep plain sentences.
   Just value | String raw <- get value "text" -> pure (T.unwords (T.words raw))
   _ -> failure 502 "Whisper returned no text"
 
