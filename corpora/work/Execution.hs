@@ -6,6 +6,8 @@ module Execution where
 import Admission (withAdmission)
 import Control.Concurrent
 import Control.Concurrent.Async
+import Control.Concurrent.STM (atomically)
+import Cancellation (newCancellation, signalCancel, isCancelled)
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
@@ -121,7 +123,7 @@ turnAction s a identity rawAction = do
  change <- turnResult (controlTurn action (M.member (batchLeader turn) runs) turn state)
  case change of
   SaveTurns changed -> saveState s a changed
-  StopTurn identity -> forM_ (M.lookup identity runs) $ \run -> writeIORef (runCancel run) True
+  StopTurn identity -> forM_ (M.lookup identity runs) (atomically . signalCancel . runCancel)
  DB.project s a
  trimConversation s a
  D.reconcileWorks s
@@ -185,7 +187,7 @@ settleRun outcome time ids turn state = result
 
 finish :: Service -> Run -> Turn -> Either SomeException (Text,[Value]) -> IO ()
 finish s run turn outcome = do
- stop <- readIORef (runCancel run)
+ stop <- atomically (isCancelled (runCancel run))
  let a=agentIdText (runOwner run); i=runIdText (runId run)
      completed=runOutcome stop outcome
      (output,logs,failureText)=outcomeFields completed
@@ -217,7 +219,7 @@ launch s a batch tick slot batching = do
  let (marked,snapshot,execution) = reserveBatch batch tick slot batching state
      i=turnId (NE.head batch)
  saveState s a marked
- cancel <- newIORef False
+ cancel <- atomically newCancellation
  process <- newMVar Nothing
  activity <- newIORef empty
  deadline <- (+1800000000000) <$> getMonotonicTimeNSec
@@ -306,4 +308,4 @@ startExecution s = modifyMVar_ (serviceWorker s) $ \existing -> case existing of
    writeIORef (servicePulse s) (merge pulse (obj [("running",Bool active),("numbers",numbers)]))
    when active $ onPulse s (Pulse identity Bpm120 (fromIntegral number)))
 stopRuns :: Service -> IO ()
-stopRuns s = readMVar (serviceRuns s) >>= mapM_ (\run -> writeIORef (runCancel run) True) . M.elems
+stopRuns s = readMVar (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems

@@ -7,6 +7,8 @@ import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
 import Data.IORef
+import Control.Concurrent.STM (atomically)
+import Cancellation (signalCancel)
 import qualified Data.Map.Strict as M
 import Data.Maybe
 import Data.Text (Text)
@@ -209,7 +211,7 @@ updateCorpora s d = do
  require (not (null (keys d)) && all (`elem` ["name","device","scope","revision","archived"]) (keys d)) 400 "Unknown corpora setting"
  cfg <- corporaSettings s
  updated <- validated (reviseCorpora d cfg)
- when (boolean (get d "archived")) $ readMVar (serviceRuns s) >>= mapM_ (\r->writeIORef (runCancel r) True) . M.elems
+ when (boolean (get d "archived")) $ readMVar (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems
  saveValue s "corpora-settings" updated
  modifyIORef' (servicePulse s) (put "running" (Bool (corporaStatus updated==Active)))
  DB.agents s >>= mapM_ (setManifests s)
@@ -249,5 +251,5 @@ lifecycle s d = do
   LifecycleApplied updated -> do
    saveValue s "corpora-settings" updated
    modifyIORef' (servicePulse s) (put "running" (Bool (corporaStatus updated==Active)))
-   when (corporaStatus updated==Paused) $ forM_ (M.elems runs) $ \r -> writeIORef (runCancel r) True
+   when (corporaStatus updated==Paused) $ forM_ (M.elems runs) (atomically . signalCancel . runCancel)
  corporaIdentity s

@@ -7,7 +7,8 @@ module Service
 
 import Control.Concurrent
 import Admission
-import Control.Concurrent.STM (newTVarIO, readTVarIO)
+import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO)
+import Cancellation (isCancelled)
 import Control.Concurrent.Async
 import Control.Exception
 import Control.Monad
@@ -186,7 +187,7 @@ snapshotUnlocked s = do
  runs <- M.elems <$> readMVar (serviceRuns s)
  activity <- forM runs $ \run -> do
   value <- readIORef (runActivity run)
-  stopping <- readIORef (runCancel run)
+  stopping <- atomically (isCancelled (runCancel run))
   pure (run,merge value (obj [("turn",str (runIdText (runId run))),("stopping",Bool stopping),("agencyKind",str "chatInput"),("slot",num (runSlot run))]))
  let groupTurns=M.fromList [(at request "id",at g "id") | g<-groups,request<-items g "requests"]
      projected=[maybe t (\gid->put "group" (str gid) t) (M.lookup (at t "id") groupTurns) | t<-turns]

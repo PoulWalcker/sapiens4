@@ -11,6 +11,7 @@ import qualified Telemetry
 
 import Control.Concurrent
 import Control.Concurrent.STM (TVar, atomically, modifyTVar')
+import Cancellation (Cancellation)
 import Control.Concurrent.Async
 import Control.Exception
 import Control.Monad
@@ -76,7 +77,7 @@ instance ToJSON ModelSelection where
  toJSON choice = obj [("provider",str (providerName (selectionProvider choice))),("model",str (selectionModel choice)),("effort",str (selectionEffort choice))]
 
 data Run = Run
- { runOwner :: AgentId, runId :: RunId, runSlot :: Int, runCancel :: IORef Bool, runProcess :: MVar (Maybe ProcessHandle)
+ { runOwner :: AgentId, runId :: RunId, runSlot :: Int, runCancel :: Cancellation, runProcess :: MVar (Maybe ProcessHandle)
  , runActivity :: IORef Value, runDeadline :: Word64, runModelConfig :: ModelSelection }
 data Service = Service
   { serviceAdmission :: Admission

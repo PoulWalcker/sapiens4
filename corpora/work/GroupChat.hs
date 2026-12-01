@@ -8,6 +8,8 @@ import Control.Monad
 import Data.Aeson hiding (pairs)
 import Data.Char
 import Data.IORef
+import Control.Concurrent.STM (atomically)
+import Cancellation (signalCancel)
 import Data.List
 import qualified Data.Map.Strict as Map
 import Data.Maybe
@@ -258,7 +260,7 @@ actionGroup s gid rid action = do
     turnResult (validateTurnAction Cancel status)
     runs <- readMVar (serviceRuns s)
     case Map.lookup (RunId rid) runs of
-     Just run -> writeIORef (runCancel run) True
+     Just run -> atomically (signalCancel (runCancel run))
      Nothing -> modifyTurns s owner (\t -> if turnId t == RunId rid then t { turnStatus = Cancelled } else t)
     void (saveGroup s group "admin" "call cancelled" (str rid))
    else failure 404 "Unknown turn action"

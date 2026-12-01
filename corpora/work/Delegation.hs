@@ -17,6 +17,8 @@ import Data.List.NonEmpty (NonEmpty(..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.ByteString as BS
 import Data.IORef
+import Control.Concurrent.STM (atomically)
+import Cancellation (isCancelled)
 import Data.List (find,nub,sort)
 import Data.Maybe
 import Data.Text (Text)
@@ -323,7 +325,7 @@ validateTarget s w source target = do
 transfer :: Service -> Run -> Text -> Text -> Value -> IO Text
 transfer s run request reason record = do
  (w,c) <- getWork s (runId run)
- stopped <- readIORef (runCancel run)
+ stopped <- atomically (isCancelled (runCancel run))
  require (not stopped) 409 "Stopped before handoff acceptance"
  let target=text (callField c "target")
  validateTarget s w (agentIdText (runOwner run)) target
@@ -420,7 +422,7 @@ runDecision s run turn state = do
         (response,record) <- decide s run turn state node logs
         result <- locked s $ do
          (current,call) <- getWork s (turnId turn)
-         stopped <- readIORef (runCancel run)
+         stopped <- atomically (isCancelled (runCancel run))
          require (not stopped) 409 "Stopped by Admin"
          chief <- DB.mainAgent s
          let owner=agentIdText (runOwner run)

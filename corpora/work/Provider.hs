@@ -13,6 +13,8 @@ import Text.Read (readMaybe)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
 import Data.IORef
+import Control.Concurrent.STM (atomically)
+import Cancellation (isCancelled, awaitCancelled)
 import Data.Char (toUpper)
 import Data.List (find,isPrefixOf,isSuffixOf,nub,sortOn)
 import qualified Data.Map.Strict as M
@@ -233,7 +235,7 @@ invoke s run input = do
     when (current==lease) $ writeIORef (serviceLease s) Nothing
 invokeModel :: Service -> Run -> Text -> IO Text
 invokeModel s run input = do
- cancelled <- readIORef (runCancel run)
+ cancelled <- atomically (isCancelled (runCancel run))
  require (not cancelled) 409 "Stopped by Admin"
  before <- getMonotonicTimeNSec
  require (before < runDeadline run) 504 "Call time limit exhausted between decision nodes"
@@ -276,18 +278,16 @@ invokeModel s run input = do
   withAsync ((BS.hPut hin (TE.encodeUtf8 input) `catch` (\(_::IOException) -> pure ())) `finally` hClose hin) $ \writer ->
    withAsync (drain herr (append errors)) $ \stderrReader ->
     withAsync (do
-      let deadline=runDeadline run
-      let watch = do
-           threadDelay 50000
-           stop <- readIORef (runCancel run)
-           time <- getMonotonicTimeNSec
-           if stop || time >= deadline then writeIORef timedOut (not stop) >> killTree ph else watch
-      watch) $ \_ -> do
+      now <- getMonotonicTimeNSec
+      let remaining = if now >= runDeadline run then 0 else runDeadline run - now
+      cancelled <- Clock.within (serviceClock s) (Clock.milliseconds (toInteger (remaining `div` 1000000))) (atomically (awaitCancelled (runCancel run)))
+      writeIORef timedOut (isNothing cancelled)
+      killTree ph) $ \_ -> do
      drain hout consume
      exit <- waitForProcess ph
      void (waitCatch writer)
      void (waitCatch stderrReader)
-     stop <- readIORef (runCancel run)
+     stop <- atomically (isCancelled (runCancel run))
      expired <- readIORef timedOut
      require (not stop) 409 "Stopped by Admin; review external effects before retrying"
      require (not expired) 504 (name <> " exceeded 1800s; its process tree was stopped.")
