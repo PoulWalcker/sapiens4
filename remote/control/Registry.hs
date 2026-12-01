@@ -114,6 +114,7 @@ registryRoute registry identity method path input = do
    client <- case M.lookup identity cache of
     Just value -> pure value
     Nothing -> do
+     requireOpen registry
      reporter <- readIORef (serviceTelemetry (registryService registry))
      value <- newClient (bridgeCrypto (registryBridge registry)) (get (get saved "remotes") identity) >>= \client -> pure client {clientTelemetry=reporter}
      modifyIORef' (registryClients registry) (M.insert identity value)
@@ -236,6 +237,7 @@ beginPair registry input = do
   require (not $ boolean $ get (get saved "relay_servers") "reset_pending") 409 "Relay switch interrupted. Restart the app to finish."
   pending <- readIORef (registryPending registry)
   require (all (not . pairWaiting) pending) 409 "A connection is already waiting for approval"
+  requireOpen registry
   writeIORef (registryPending registry) (M.singleton identity item)
   modifyIORef' (registryPairClients registry) (M.insert identity client)
  let run = do
@@ -277,13 +279,15 @@ pairing registry identity cancelPairing = registryLock registry $ do
 
 closeRegistry :: Registry -> IO ()
 closeRegistry registry = do
- writeIORef (registryClosed registry) True
  modifyMVar_ (registryCleanup registry) $ \task -> mapM_ cancel task >> pure Nothing
- clients <- readIORef (registryClients registry)
- pending <- readIORef (registryPairClients registry)
+ (clients,pending,opened) <- registryLock registry $ do
+  writeIORef (registryClosed registry) True
+  (,,) <$> readIORef (registryClients registry) <*> readIORef (registryPairClients registry) <*> readIORef (registryLocals registry)
  mapM_ revokeClient (M.elems clients ++ M.elems pending)
- opened <- readIORef (registryLocals registry)
  mapM_ stopLocal opened
+
+requireOpen :: Registry -> IO ()
+requireOpen registry = readIORef (registryClosed registry) >>= \closed -> require (not closed) 503 "Sapiens4 is stopping"
 
 recoverRelays :: Registry -> IO ()
 recoverRelays registry = do
