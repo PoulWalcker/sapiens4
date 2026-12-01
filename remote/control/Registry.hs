@@ -1,6 +1,7 @@
 {-# LANGUAGE CPP #-}
 module Registry where
 
+import Platform (ClientOS(..), nativeOS)
 import Types
 import Endpoints (Endpoints(..), BuiltinRelay(..), readEndpoints)
 import Admission (admissionOpen)
@@ -27,7 +28,6 @@ import qualified Data.UUID as UUID
 import qualified Data.UUID.V4 as UUID
 import System.Directory
 import System.FilePath
-import System.Info
 
 data LocalHost = LocalHost { localRegistry :: Registry, startLocal :: IO (), stopLocal :: IO () }
 
@@ -52,7 +52,7 @@ data Registry = Registry
  }
 
 localAvailable :: Bool
-localAvailable = os `elem` ["darwin", "mingw32", "linux"]
+localAvailable = nativeOS `elem` [MacOS,Windows,Linux]
 registryLock :: Registry -> IO a -> IO a
 registryLock registry = withMVar (registryGuard registry) . const
 saveRegistry :: Registry -> IO ()

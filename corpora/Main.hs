@@ -1,6 +1,7 @@
 {-# LANGUAGE CPP #-}
 module Main where
 
+import Platform (ClientOS(..), nativeOS)
 import Types
 import qualified Clock
 import Synchronous (trySynchronous)
@@ -36,7 +37,6 @@ import System.Directory
 import System.Environment
 import System.Exit
 import System.FilePath
-import System.Info
 import System.IO
 import System.Process
 #ifndef mingw32_HOST_OS
@@ -90,6 +90,12 @@ run args = do
   _ -> hostMain root (normalized args)
 defaultPort :: Int
 defaultPort = 4174
+
+opener :: String
+opener = case nativeOS of
+ MacOS -> "open"
+ Windows -> "explorer"
+ _ -> "xdg-open"
 
 jsonCommand :: IO ExitCode -> IO ()
 jsonCommand action = do
@@ -175,7 +181,7 @@ hostMain root args = do
          Nothing | verb == Update.hostStopLine -> shutdown
                  | otherwise -> commands
    commands `catch` \(_::IOException) -> shutdown
-  when ("--open" `elem` args) (void (createProcess (proc (if os=="darwin" then "open" else if os=="mingw32" then "explorer" else "xdg-open") [url])))
+  when ("--open" `elem` args) (void (createProcess (proc opener [url])))
   takeMVar finished
 
 parseIntegerOption :: String -> String -> [String] -> Validation Int

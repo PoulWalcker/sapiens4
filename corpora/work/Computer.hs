@@ -1,5 +1,6 @@
 module Computer where
 
+import Platform (ClientOS(..), nativeOS)
 import Types
 import Control.Exception
 import Control.Monad
@@ -18,7 +19,6 @@ import System.Directory
 import System.Environment
 import System.Exit
 import System.FilePath
-import System.Info
 import System.IO
 import System.Process
 import qualified Clock
@@ -34,10 +34,11 @@ control path payload = do
  value <- either (failure 500 . T.pack) pure (eitherDecode (H.responseBody result))
  pure (statusCode (H.responseStatus result),value)
 blindlyBinary :: FilePath -> IO FilePath
-blindlyBinary root = fromMaybe (root</>if os=="mingw32" then "submodules/blindly4/.build/windows/blindly4.exe" else "submodules/blindly4/.build/release/blindly4") <$> lookupEnv "SAPIENS_BLINDLY_BINARY"
+blindlyBinary root = fromMaybe (root </> built) <$> lookupEnv "SAPIENS_BLINDLY_BINARY"
+ where built = if nativeOS == Windows then "submodules/blindly4/.build/windows/blindly4.exe" else "submodules/blindly4/.build/release/blindly4"
 computerStatus :: Clock.Clock -> FilePath -> IO Value
 computerStatus clock root = do
- require (os=="linux") 400 "Computer diagnostics are available on Linux"
+ require (nativeOS == Linux) 400 "Computer diagnostics are available on Linux"
  session <- fromMaybe "" <$> lookupEnv "XDG_SESSION_TYPE"
  binary <- blindlyBinary root
  built <- doesFileExist binary
@@ -52,7 +53,7 @@ invoke :: Clock.Clock -> FilePath -> [String] -> Int -> IO (ExitCode,String,Stri
 invoke clock binary args duration =
  Clock.within clock (Clock.seconds (toInteger duration)) (readCreateProcessWithExitCode process "")
   >>= maybe (failure 504 "Computer operation timed out") pure
- where process = (proc binary args) {use_process_jobs=True,detach_console=os=="mingw32"}
+ where process = (proc binary args) {use_process_jobs=True,detach_console=nativeOS == Windows}
 compact :: Value -> Value
 compact = obj . filter (\(k,v) -> k `elem` ["path","pid","role","subrole","title","description","value","identifier","enabled","focused","selected","actions"] && v `notElem` [Null,str "",arr []]) . pairs
 flatten :: Text -> Value -> [Value]
@@ -141,7 +142,7 @@ computerMain root args = do
       ["launch",name@(first:_)]->first/='-' && not (T.null (T.strip (T.pack name))) && length name<=120
       _->False
  require valid 400 "Usage: sapiens4 computer launch Application"
- when (case args of "launch":_->True; _->False) $ require (os `elem` ["darwin","mingw32","linux"]) 400 "App launch is unavailable on this platform"
+ when (case args of "launch":_->True; _->False) $ require (nativeOS `elem` [MacOS,Windows,Linux]) 400 "App launch is unavailable on this platform"
  managed <- doesFileExist "host-control.json"
  when managed $ do
   (code,result) <- control "host-control.json" (obj [("op",str "computer_acquire")])
@@ -156,10 +157,11 @@ computerMain root args = do
    pure code
   "read":rest -> readComputer clock binary rest 48000 >>= BL.putStrLn . encode >> pure ExitSuccess
   ["launch",name] -> do
-   if os `elem` ["mingw32","linux"] then do
+   if nativeOS `elem` [Windows,Linux] then do
     applicationPath <- findExecutable name >>= maybe (failure 400 "Use an executable path or name available on PATH") pure
-    when (os=="mingw32") $ require (map toLower (takeExtension applicationPath)==".exe") 400 "Use a Windows .exe path or executable name, such as notepad.exe"
-    (_,_,_,ph) <- withFile (if os=="mingw32" then "NUL" else "/dev/null") ReadWriteMode $ \sink ->
+    when (nativeOS == Windows) $
+     require (isExtensionOf "exe" (map toLower applicationPath)) 400 "Use a Windows .exe path or executable name, such as notepad.exe"
+    (_,_,_,ph) <- withFile (if nativeOS == Windows then "NUL" else "/dev/null") ReadWriteMode $ \sink ->
      createProcess (proc applicationPath []) {std_in=UseHandle sink,std_out=UseHandle sink,std_err=UseHandle sink}
     pid <- getPid ph
     BL.putStrLn (encode (obj [("launched",Bool True),("app",str (T.pack name)),("pid",maybe Null (num . fromIntegral) pid),("error",Null)]))
@@ -179,11 +181,11 @@ captureForeground clock root workdir = do
  let marker=workdir</>".computer-used"
  before <- try (getModificationTime marker)
  managed <- doesFileExist (workdir</>"host-control.json")
- captured <- try $ if not managed then pure Nothing else if os=="darwin" then do
+ captured <- try $ if not managed then pure Nothing else if nativeOS == MacOS then do
    (code,out,_) <- invoke clock "osascript" ["-l","JavaScript","-e",frontmostBundleScript] 5
    let bundle=T.strip (T.pack out)
    pure (if code==ExitSuccess && bundle `elem` ["com.sapiens4.desktop","com.openai.codex","com.google.Chrome","com.apple.Safari","com.microsoft.edgemac","org.mozilla.firefox"] then Just bundle else Nothing)
-  else if os `elem` ["mingw32","linux"] then do
+  else if nativeOS `elem` [Windows,Linux] then do
    expected <- lookupEnv "SAPIENS_DESKTOP_PID"
    case expected of
     Nothing -> pure Nothing
@@ -200,6 +202,6 @@ restoreForeground clock root (Foreground marker before target) = (do
  if after==before || after==Nothing then pure Nothing else case target of
   Nothing -> pure Nothing
   Just value -> do
-   binary <- if os `elem` ["mingw32","linux"] then blindlyBinary root else pure "/usr/bin/open"
-   (code,_,_) <- invoke clock binary (if os `elem` ["mingw32","linux"] then ["activate","--pid",T.unpack value] else ["-b",T.unpack value]) 5
+   binary <- if nativeOS `elem` [Windows,Linux] then blindlyBinary root else pure "/usr/bin/open"
+   (code,_,_) <- invoke clock binary (if nativeOS `elem` [Windows,Linux] then ["activate","--pid",T.unpack value] else ["-b",T.unpack value]) 5
    pure (if code==ExitSuccess then Nothing else Just "Could not bring CORPORA back to the foreground.")) `catch` \(_::SomeException) -> pure (Just "Could not bring CORPORA back to the foreground.")

@@ -15,8 +15,8 @@ import System.Directory
 import System.Environment
 import System.FilePath
 import Types
-import Environment (EnvironmentRecord(..), deviceKey, nativeOS, readNativeDevice, sameDevice)
-import TelemetryModel (ClientOS(..))
+import Environment (EnvironmentRecord(..), deviceKey, readNativeDevice, sameDevice)
+import Platform (ClientOS(..), nativeOS)
 import TelemetryWire (osName)
 import qualified Store as DB
 import Memo

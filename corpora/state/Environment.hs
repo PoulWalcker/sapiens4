@@ -1,5 +1,5 @@
 module Environment
- ( nativeOS, readNativeDevice
+ ( readNativeDevice
  , EnvironmentId(..), EnvironmentRecord(..), deviceKey, sameDevice ) where
 
 import Control.Exception
@@ -15,17 +15,10 @@ import qualified Data.UUID as UUID
 import Numeric (showHex)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode(..))
-import System.Info (os)
 import System.Process
 import qualified Clock
 import TelemetryModel
-
-nativeOS :: ClientOS
-nativeOS = case os of
- "darwin" -> MacOS
- "mingw32" -> Windows
- "linux" -> Linux
- _ -> UnknownOS
+import Platform (nativeOS)
 
 newtype EnvironmentId = EnvironmentId Text deriving (Eq, Show)
 instance ToJSON EnvironmentId where

@@ -1,6 +1,7 @@
 {-# LANGUAGE CPP #-}
 module Onboarding where
 
+import Platform (ClientOS(..), nativeOS)
 import qualified Clock
 import Types
 import qualified Provider as P
@@ -16,7 +17,6 @@ import qualified Data.Text as T
 import System.Directory
 import System.Environment (getEnvironment)
 import System.Exit
-import System.Info
 import System.IO
 import System.Process hiding (runProcess)
 #ifndef mingw32_HOST_OS
@@ -46,7 +46,7 @@ withOwnedProcess :: CreateProcess -> ((Maybe Handle,Maybe Handle,Maybe Handle,Pr
 withOwnedProcess command run = bracket acquire release (run . fst)
  where
  acquire = do
-  handles@(_,_,_,process) <- createProcess command {create_group=True,use_process_jobs=True,detach_console=os=="mingw32"}
+  handles@(_,_,_,process) <- createProcess command {create_group=True,use_process_jobs=True,detach_console=nativeOS == Windows}
   group <- getPid process
   pure (handles,group)
  release ((input,output,errors,process),group) = do
@@ -90,7 +90,7 @@ computerView :: Onboarding -> IO Value
 computerView (Onboarding root clock _) = do
  binary <- C.blindlyBinary root
  built <- doesFileExist binary
- computer <- if not built then pure "missing" else if os/="darwin" then pure "not_required" else do
+ computer <- if not built then pure "missing" else if nativeOS /= MacOS then pure "not_required" else do
   result <- (Just <$> C.invoke clock binary ["focused","--pid","2147483647"] 3) `catches`
    [Handler (\(_::IOException) -> pure Nothing),Handler (\(_::APIError) -> pure Nothing)]
   pure $ case result of
@@ -105,7 +105,7 @@ computerAction :: Onboarding -> Value -> IO Value
 computerAction onboarding@(Onboarding root clock _) value = do
  case at value "action" of
   "permission" -> do
-   require (os=="darwin") 400 "Accessibility approval is only required on macOS."
+   require (nativeOS == MacOS) 400 "Accessibility approval is only required on macOS."
    binary <- C.blindlyBinary root
    exists <- doesFileExist binary
    require exists 503 "Computer helper is missing. Reinstall Sapiens to repair it."

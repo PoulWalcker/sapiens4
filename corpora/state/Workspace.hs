@@ -2,6 +2,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module Workspace where
 
+import Platform (ClientOS(..), nativeOS)
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
@@ -19,7 +20,6 @@ import qualified Data.Text.Encoding as TE
 import Network.URI
 import System.Directory
 import System.FilePath
-import System.Info (os)
 import System.IO (IOMode(ReadMode), withBinaryFile)
 import Types
 import qualified Memo
@@ -34,7 +34,13 @@ expandHome ('~':'/':rest) = (</> rest) <$> getHomeDirectory
 expandHome p = pure p
 fileURL :: FilePath -> Text
 fileURL p = "file://" <> T.pack (escapeURIString (\c -> isUnreserved c || c `elem` ("/:" :: String)) path)
- where path = if os=="mingw32" then (if take 1 (drop 1 p)==":" then "/" else "") ++ map (\c -> if c=='\\' then '/' else c) p else p
+ where
+ path = case nativeOS of
+  Windows -> drive ++ map (\c -> if c=='\\' then '/' else c) p
+  _ -> p
+ drive = case p of
+  _:':':_ -> "/"
+  _ -> ""
 data Destination = LocalFile FilePath | WebLocation Text Text deriving (Eq, Show)
 parseDestination :: Value -> Validation Destination
 parseDestination d = do
@@ -44,7 +50,7 @@ parseDestination d = do
  if has d "path" || maybe False ((=="file:") . uriScheme) uri then do
   when (not (has d "path")) $ check (maybe False (\u -> maybe True ((`elem` ["","localhost"]) . uriRegName) (uriAuthority u)) uri) 400 "Use an HTTP(S) URL or a local file path"
   let decoded=unEscapeString (maybe "" uriPath uri)
-      local=case decoded of '/':drive:':':rest | os=="mingw32" && isAlpha drive -> drive:':':rest; _->decoded
+      local=case decoded of '/':drive:':':rest | nativeOS == Windows && isAlpha drive -> drive:':':rest; _->decoded
   Right (LocalFile (if has d "path" then T.unpack t else local))
  else if t=="about:blank" then Right (WebLocation t "New tab") else
   check (httpURL t) 400 "Use an HTTP(S) URL or a local file path" *>

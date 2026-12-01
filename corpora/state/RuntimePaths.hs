@@ -1,6 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module RuntimePaths (configDirectory, defaultDataDirectory, externalStoragePath, containedPath) where
 
+import Platform (ClientOS(..), nativeOS)
 import qualified V00_02_03Files as TypedFiles
 import Data.Aeson
 import Control.Monad
@@ -60,8 +61,8 @@ externalStoragePath path = do
  launcher <- doesDirectoryExist (bin </> "runtime")
  let named expected path = takeFileName path == expected
      backend = named "runtime" runtime && named ".build" (takeDirectory bin)
-     packages = catMaybes [bundle] ++ [bin | os=="mingw32" && launcher] ++ [takeDirectory runtime | os=="mingw32" && backend]
- let foldCase = if os `elem` ["mingw32","darwin"] then map toLower else id
+     packages = catMaybes [bundle] ++ [bin | nativeOS == Windows && launcher] ++ [takeDirectory runtime | nativeOS == Windows && backend]
+ let foldCase = if nativeOS `elem` [Windows,MacOS] then map toLower else id
      inside package = any (equalFilePath (foldCase package) . foldCase) (ancestors full)
      overlaps (root,_) = containsPath root full || containsPath full root
  insideInstallation <- or <$> forM (ancestors full) (\parent -> do

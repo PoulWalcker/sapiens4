@@ -1,16 +1,16 @@
-module TelemetryModel where
+module TelemetryModel (module TelemetryModel, ClientOS(..)) where
 
 import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Time (NominalDiffTime)
 import Data.UUID (UUID)
 import Domain (AgentId, Flow)
+import Platform (ClientOS(..))
 
 data RuntimeKind = Desktop | Headless deriving (Eq, Show)
 data RequestTransport = Direct | Remote | UnknownTransport deriving (Eq, Show)
 data ClientKind = Native | Browser | InstalledWebApp | UnknownClient deriving (Eq, Show, Enum, Bounded)
 data DeviceFamily = DesktopDevice | Phone | Tablet | UnknownFamily deriving (Eq, Show, Enum, Bounded)
-data ClientOS = Windows | MacOS | Linux | Android | IOS | IPadOS | UnknownOS deriving (Eq, Show, Enum, Bounded)
 data UIMode = LocalUI | RemoteControl | UnknownUIMode deriving (Eq, Show, Enum, Bounded)
 data TargetLocation = LocalTarget | RemoteTarget | UnknownTarget deriving (Eq, Show, Enum, Bounded)
 

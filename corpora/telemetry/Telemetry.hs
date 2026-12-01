@@ -5,6 +5,7 @@ module Telemetry
  , emit, requestFlush, heartbeatInterval, startupConsentOption, localClientContext, nativeClientContext
  ) where
 
+import Platform (nativeOS)
 import qualified Clock
 import Control.Concurrent.Async
 import Control.Concurrent.MVar

@@ -1,5 +1,6 @@
 module HeadlessBrowser (startHeadlessBrowser) where
 
+import Platform (ClientOS(..), nativeOS)
 import BrowserCrypto (BrowserCrypto, awaitBrowser, awaitNoBrowser)
 import Onboarding (withOwnedProcess)
 import Control.Concurrent.Async (asyncWithUnmask, cancel, race)
@@ -102,7 +103,7 @@ runBrowser crypto browser profile port = do
 
 browserCommand :: FilePath -> [String] -> CreateProcess
 browserCommand browser args
- | os == "mingw32" = proc browser args
+ | nativeOS == Windows = proc browser args
  | otherwise = proc "/bin/sh" (["-c", stopWithHost, browser] <> args)
 
 stopWithHost :: String

@@ -3,6 +3,7 @@
 {-# LANGUAGE CPP #-}
 module Provider where
 
+import Platform (ClientOS(..), nativeOS)
 import Control.Concurrent
 import Control.Concurrent.Async
 import Control.Exception
@@ -28,7 +29,6 @@ import System.Directory
 import System.Environment
 import System.Exit
 import System.FilePath
-import System.Info
 import System.IO
 import System.Process hiding (runProcess)
 import qualified Clock
@@ -249,7 +249,12 @@ invokeModel s run input = do
  started <- realToFrac . (*1000) <$> getPOSIXTime :: IO Double
  writeIORef (runActivity run) (obj [("started",toJSON started),("updated",toJSON started),("phase",str "Waiting for model"),("last_action",str "")])
  notifyChange s
- bracket (createProcess (proc binary args) { cwd=Just workdir,env=Just (("SAPIENS_AGENCY_RUN",T.unpack (runIdText (runId run))):filter ((/="SAPIENS_AGENCY_RUN") . fst) environment),std_in=CreatePipe,std_out=CreatePipe,std_err=CreatePipe,create_group=True,use_process_jobs=True,detach_console=os=="mingw32" }) cleanup $ \handles -> do
+ let agencyRun = "SAPIENS_AGENCY_RUN"
+     childEnvironment = (agencyRun,T.unpack (runIdText (runId run))) : filter ((/= agencyRun) . fst) environment
+     command = (proc binary args)
+      { cwd=Just workdir,env=Just childEnvironment,std_in=CreatePipe,std_out=CreatePipe,std_err=CreatePipe
+      , create_group=True,use_process_jobs=True,detach_console=nativeOS == Windows }
+ bracket (createProcess command) cleanup $ \handles -> do
   (hin,hout,herr,ph) <- case handles of
    (Just inputHandle,Just outputHandle,Just errorHandle,process) -> pure (inputHandle,outputHandle,errorHandle,process)
    _ -> failure 500 "Provider process did not expose its configured pipes"

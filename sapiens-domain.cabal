@@ -50,6 +50,7 @@ common host
     RuntimePaths,
     Telemetry,
     Environment,
+    Platform,
     TelemetryWire,
     TelemetryModel,
     TelemetryProtocol,
@@ -152,6 +153,7 @@ executable sapiens-macos
     RuntimePaths,
     Telemetry,
     Environment,
+    Platform,
     TelemetryWire,
     TelemetryModel,
     TelemetryProtocol,
@@ -213,6 +215,7 @@ common windows-host
     RuntimePaths,
     Telemetry,
     Environment,
+    Platform,
     TelemetryWire,
     TelemetryModel,
     TelemetryProtocol,
@@ -274,4 +277,4 @@ executable sapiens-migration-fixture
   import: runtime
   hs-source-dirs: spec/migrations, migrations, corpora/state, environments/update
   main-is: Main.hs
-  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState, Clock, Endpoints
+  other-modules: Migrations, MigrationPlan, MigrationVersion, V00_01_99, V00_02_00, V00_02_01, V00_02_02, V00_02_02Files, V00_02_03, V00_02_03Files, AppStorage, NoteTemplate, RuntimePaths, UpdateState, Clock, Endpoints, Platform

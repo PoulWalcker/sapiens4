@@ -3,6 +3,7 @@
 {-# LANGUAGE CPP #-}
 module DataRoot (module DataRoot, module RuntimePaths) where
 
+import Platform (ClientOS(..), nativeOS)
 import Types (writeJSON)
 import qualified V00_02_03Files as TypedFiles
 import RuntimePaths
@@ -20,7 +21,6 @@ import System.Directory
 import System.FilePath
 import System.FileLock
 import System.IO.Error (ioeGetErrorString, isAlreadyExistsError, isUserError)
-import System.Info (os)
 #ifndef mingw32_HOST_OS
 import qualified System.Posix.Directory as Posix
 #endif
@@ -115,7 +115,7 @@ checkWritableParent path = do
  dir <- doesDirectoryExist path
  if dir then do
   perms <- getPermissions path
-  unless (writable perms && (os=="mingw32" || searchable perms)) $ storageError "The selected data directory is not writable."
+  unless (writable perms && (nativeOS == Windows || searchable perms)) $ storageError "The selected data directory is not writable."
  else do
   let parent = takeDirectory path
   when (path==parent) $ storageError "This data directory is unavailable."
