@@ -19,7 +19,6 @@ revision :: Freshness -> Number
 revision (Applied r) = r
 revision (Pending r) = r
 
--- A snapshot covers a notification at the same revision.
 advance :: Freshness -> Freshness -> Freshness
 advance old next = case next of
   Pending r | r > revision old -> next
@@ -29,7 +28,7 @@ advance old next = case next of
 data Connection
   = Stopped
   | Reconnecting
-  | Connected B.Socket (Maybe Freshness)  -- Nothing until the first revision
+  | Connected B.Socket (Maybe Freshness)
 
 type Feed = { generation :: Int, connection :: Connection }
 newtype Updates = Updates { feed :: Ref.Ref Feed, wake :: HS.Listener Unit, events :: HS.Emitter Unit }

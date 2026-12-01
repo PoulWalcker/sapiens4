@@ -39,7 +39,6 @@ bookmark m tab = A.find (\b -> b.url == tab.url && matching b == Just tab.id) $ 
     Just t -> Just t
     Nothing -> A.find ((b.url == _) <<< _.url) (M.tabs m)
 
--- Only structural HTML is rendered. Attributes from a note never become app event handlers.
 memoNode :: String -> Json -> V.Html
 memoNode base node =
   let tag = D.s "tag" node
@@ -132,8 +131,6 @@ sync timers m = when (m.env.native) do
   box <- Platform.measure "#workspace-content"
   background <- B.cssProperty (B.Selector ".workspace") "--sapi-bg"
   foreground <- B.cssProperty (B.Selector ".workspace") "--sapi-ink"
-  -- Memo HTML is already decoded as UTF-8 by the host and rendered in
-  -- Workspace. A native file view would guess the charset a second time.
   let guestTabs owner workspace = workspace {tabs=A.filter (not <<< M.isMemoTab (M.notes m owner)) workspace.tabs}
       workspaces = if native m then O.mapWithKey guestTabs m.workspaces else O.empty
       active = M.activeTab m

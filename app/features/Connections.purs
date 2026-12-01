@@ -108,7 +108,6 @@ decorate key snapshot = do
       merged = D.put "workspaces" (if D.valid $ D.get "workspaces" prefs then D.get "workspaces" prefs else D.get "workspaces" local) $ D.merge prefs local
   pure $ if D.valid local then D.put "preferences" merged snapshot else snapshot
 
--- Accepted content and successful persistence have independent lifetimes.
 cacheSnapshot :: Runtime -> String -> X.SnapshotContent -> Json -> Effect Unit
 cacheSnapshot runtime key content snapshot = Exception.catchException (const $ Ref.write Nothing runtime.persistedSnapshot) do
   previous <- Ref.read runtime.persistedSnapshot

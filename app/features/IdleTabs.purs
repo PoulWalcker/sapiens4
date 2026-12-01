@@ -21,8 +21,6 @@ newtype Timers = Timers (Ref.Ref State)
 create :: Effect Timers
 create = Timers <$> Ref.new {visible:Nothing, pending:Map.empty}
 
--- Only a previously visible local file can acquire a timer. The native engine
--- checks its actual loaded document again before releasing the view.
 observe :: Timers -> Maybe Tab -> (Tab -> Maybe Source) -> Effect Unit
 observe (Timers ref) visible sourceFor = do
   old <- Ref.read ref

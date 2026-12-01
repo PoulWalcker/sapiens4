@@ -107,14 +107,12 @@ attachment item = case item.kind of
   kind = X.attachmentKindName item.kind
   caption = S.toUpper (S.take 1 kind) <> S.drop 1 kind <> " · " <> item.name
 
--- | The badge on a voice card: its CSS state and its label.
 voiceStatus :: X.Transcription -> { css :: String, label :: String }
 voiceStatus = case _ of
   X.TranscriptPending -> { css: "pending", label: "Transcribing…" }
   X.Transcribed _ -> { css: "done", label: "Transcribed" }
   X.TranscriptFailed _ -> { css: "failed", label: "Failed" }
 
--- | Milliseconds as a clock: 65000.0 → "1:05".
 clock :: Number -> String
 clock ms = show (total / 60) <> ":" <> (if seconds < 10 then "0" else "") <> show seconds
   where

@@ -292,8 +292,6 @@ savedPrompt node path text = case _ of
   Prompts rows -> Prompts $ map (\p -> if p.node == node then p {content=text,path=path} else p) rows
   other -> other
 
--- Relay connection documents and mutations are opaque wire payloads. UI state
--- carries their typed identity/context, while the host validates their schema.
 data Context
   = NoRecord
   | EntityRecord X.Entity

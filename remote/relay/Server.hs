@@ -186,7 +186,6 @@ socketApp relay pending = do
            pure reply
           _ -> failure 400 "Unsupported socket operation"
          send (obj ([("type",str "result"),("id",str ident)] ++ case result of Right v -> [("result",v)]; Left (APIError _ msg) -> [("error",str msg)]))
-    -- Send the close frame before cancelling a Windows thread blocked in receive.
     let delivery = deliver `catch` \(e::APIError) -> do
           WS.sendCloseCode conn 4001 ("Invalid or expired mailbox request"::Text)
           throwIO e

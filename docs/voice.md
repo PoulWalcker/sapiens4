@@ -1,20 +1,11 @@
 # Voice messages
 
-Audio arrives in pieces of up to 5 s and is cut into voice messages of up to one
-minute; a recording stops at 60 minutes. Transcription runs only on this computer
-through whisper-server (`SAPIENS_WHISPER_URL`, default `http://127.0.0.1:8178`);
-audio never leaves it.
+Pieces up to 5 s, messages up to 1 min, recordings up to 60 min. Transcription stays
+on this computer (whisper-server, `SAPIENS_WHISPER_URL`).
 
-Rules the code relies on:
-
-- A resent piece is answered with the voice messages it created the first time,
-  so a phone that lost the reply still learns their ids.
-- Sent or cancelled voice messages never return to a composer, a phone or the
-  transcriber. Cancelling a recording is safe to repeat.
-- Saved progress is read strictly: damaged state is an error, never zeros, because
-  it decides piece order and message numbers.
-- A transcript is written onto the attachment as it is when Whisper answers, not
-  as it was read: the message may have been sent in the meantime.
-- Shutdown closes the transcriber's sockets before waiting for it to cancel; on
-  Windows a blocked socket read does not stop otherwise. Idle HTTP pooling is off
-  so no finished request leaves a socket open that shutdown cannot see.
+- A resent piece returns the ids it created the first time.
+- Sent or cancelled messages never come back; cancelling is repeatable.
+- Damaged progress is an error, never zeros.
+- A transcript is saved onto the attachment as it is now, not as it was read.
+- A Sapi gets the transcript only; each voice message goes in its own chat message.
+- The app uploads to the chat where recording started and sends per chat, in order.

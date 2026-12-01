@@ -1,7 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- Pure domain data and codecs shared by the host and native shells.
 module Domain
  ( Wire(..), AgentId(..), TaskId(..), RunId(..), parseWire, TurnStatus(..), Flow(..)
  , CorporaStatus(..), CorporaConfig(..), Frequency(..)
@@ -38,7 +37,6 @@ newtype AgentId = AgentId { agentIdText :: Text } deriving (Eq, Ord, Show, FromJ
 newtype TaskId = TaskId { taskIdText :: Text } deriving (Eq, Ord, Show, FromJSON, ToJSON)
 newtype RunId = RunId { runIdText :: Text } deriving (Eq, Ord, Show, FromJSON, ToJSON)
 
--- Wire spellings live at the codec boundary; domain code matches constructors.
 class (Eq a, Enum a, Bounded a) => Wire a where
  wireName :: a -> Text
 parseWire :: Wire a => Value -> Parser a
@@ -117,8 +115,6 @@ activeStatus status = status `elem` [Queued, Running, OutputPending]
 retryableStatus status = status `elem` [Failed, Interrupted]
 completedStatus status = status `elem` [Done, Warning]
 
--- Extra fields are retained for storage compatibility, but lifecycle fields have
--- one authoritative typed representation (they are removed from the extras).
 data Turn = Turn { turnId :: RunId, turnFlow :: Flow, turnInput :: Text, turnStatus :: TurnStatus, turnAttempt :: Maybe Int, turnBatchId :: Maybe RunId, turnFields :: Object } deriving (Eq, Show)
 instance FromJSON Turn where
  parseJSON = withObject "Turn" $ \o -> do
@@ -253,7 +249,6 @@ onlyFields :: [Text] -> Value -> Parser ()
 onlyFields allowed = withObject "record" $ \fields -> unless (all ((`elem` allowed) . K.toText) (KM.keys fields)) (fail "Unknown field in response")
 
 data Population = Population AgentId [AgentId] deriving (Eq, Show)
--- Storage supplies creation/ID order. The first existing agent remains Chief.
 populationRoster :: NonEmpty AgentId -> Population
 populationRoster (leader :| rest) = Population leader rest
 populationChief :: Population -> AgentId

@@ -172,7 +172,6 @@ guardCallback action = (action >> pure 0) `catch` \(e :: SomeException) -> repor
 
 reportException :: SomeException -> IO ()
 reportException e = hPutStrLn stderr (displayException e) `catch` \(_ :: IOException) ->
-  -- A GUI launch may have no stderr; never let logging escape a native callback.
   withWide (displayException e) debugString
 
 onEvent :: Arena -> Object -> Int -> String -> (Object -> IO ()) -> IO ()
@@ -228,7 +227,6 @@ newViewWhile active arena parent profile done = do
   environment <- completion arena "{4E8A3389-C9D8-4BD2-B6B5-124FEE6CC14D}" $ \result env -> do
     valid <- active
     when valid $ if result < 0 || env == nullPtr then done (Left $ "Cannot initialize WebView2 Runtime: " ++ show result) else do
-      -- Give each view its own child window so guest panes can sit above the shell.
       child <- withWide "STATIC" $ \className -> withWide "" $ \title ->
         createWindow 0 className title 0x56000000 0 0 0 0 parent nullPtr nullPtr nullPtr
       when (child == nullPtr) $ ioError $ userError "Cannot create browser container"
@@ -283,8 +281,6 @@ addDocumentScript arena view source done = do
     else readWide (castPtr identity) >>= done . Right . ScriptId
   (withWide source $ \script -> call2 (core view) 27 script handler) `finally` release handler
 
--- Ask the engine for the committed frame's URL and MIME type. Guest script
--- cannot override this result. An unsupported or failed query leaves the tab live.
 frameTree :: Arena -> View -> (String -> IO ()) -> IO ()
 frameTree arena view done =
   bracket (completion arena "{5C4889F0-5EF6-4C5A-952C-D8F1B92D0574}" receive) release $ \handler ->

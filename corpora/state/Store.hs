@@ -111,15 +111,12 @@ pulseCall s tick a kind slot groups = do
  record s (a:groups) a "pulse.dispatched" v "system" (Just kind)
 recentPulses :: Service -> IO [Value]
 recentPulses s = take 500 . reverse . sortOn (`at` "timestamp") <$> values s PulseCalls
--- A sent attachment is marked "sent" and leaves the composer drafts on the host itself,
--- so a device that is a few seconds behind can never put it back.
 forgetDrafts :: Service -> Text -> [Value] -> IO ()
 forgetDrafts _ _ [] = pure ()
 forgetDrafts s owner rows = do
  forM_ rows $ \row -> updateAttachment s (put "sent" (Bool True) row)
  dropDrafts s owner rows
 
--- | Take these attachments out of the owner's composer drafts (sent or cancelled ones).
 dropDrafts :: Service -> Text -> [Value] -> IO ()
 dropDrafts _ _ [] = pure ()
 dropDrafts s owner rows = do

@@ -90,7 +90,6 @@ groupMembers :: Value -> Value -> Validation GroupRoster
 groupMembers value lead = do
  let people = list value
  check (case value of Array _ -> length people >= 2 && length people <= 100 && all (\v -> case v of String _ -> True; _ -> False) people; _ -> False) 400 "A Group needs 2–100 distinct Sapis, including its Lead"
- -- Preserve the public validation message for non-string or absent leads.
  check (lead `elem` people) 400 "Members must be distinct and include exactly one Lead"
  roster <- either (const (Left (APIError 400 "Members must be distinct and include exactly one Lead"))) Right
    (memberRoster (AgentId (text lead)) (map (AgentId . text) people))

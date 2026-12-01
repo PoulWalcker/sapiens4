@@ -106,7 +106,6 @@ emitTelemetry s event = do
 notifyChange :: Service -> IO ()
 notifyChange s = afterCommit s $ atomically $ modifyTVar' (serviceRevision s) (+1)
 
--- Pure validation retains the HTTP error contract; adapters choose when to throw.
 type Validation a = Either APIError a
 check :: Bool -> Int -> Text -> Validation ()
 check predicate code message = if predicate then Right () else Left (APIError code message)

@@ -34,7 +34,6 @@ main = do
  let windowsHost = "sapiens-windows"
  cabal (["build"]++buildFlags++map ("exe:"++) (filter (/=windowsHost) targets)++
   ["--ghc-options=-optc-mmacosx-version-min=13.0 -optl-mmacosx-version-min=13.0" | os=="darwin"])
- -- The desktop resource already contains the application's DPI/UAC manifest.
  when (os=="mingw32") $ cabal (["build","exe:"<>windowsHost,"--ghc-options=-fno-gen-manifest"]++buildFlags)
  createDirectoryIfMissing True (root </> ".build/bin")
  createDirectoryIfMissing True (root </> ".build/domain")
@@ -49,7 +48,6 @@ main = do
    "x86_64" -> pure "win-x64"
    "aarch64" -> pure "win-arm64"
    _ -> fail ("Unsupported Windows architecture: "<>arch)
-  -- Windows PowerShell must not inherit PowerShell 7's incompatible modules.
   unsetEnv "PSModulePath"
   callProcess "powershell"
    ["-NoProfile","-ExecutionPolicy","Bypass","-File",root</>"environments/windows/webview2.ps1"

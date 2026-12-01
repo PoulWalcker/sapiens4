@@ -16,7 +16,6 @@ import Sapiens.Browser as Browser
 newtype SnapshotContent = SnapshotContent String
 derive newtype instance eqSnapshotContent :: Eq SnapshotContent
 
--- Pulse counters are not consumed by Snapshot.
 snapshotContent :: Json -> SnapshotContent
 snapshotContent = SnapshotContent <<< D.encode <<< D.remove "updates_revision" <<< D.remove "pulse" <<< D.remove "pulses"
 
@@ -55,7 +54,6 @@ callName = case _ of
 blocksChat :: Turn -> Boolean
 blocksChat request = A.elem request.status [Queued,Running,OutputPending]
 
--- | Fields every attachment has. Voice-only data lives inside its kind ('VoiceAttachment').
 type Attachment =
   { id :: String, kind :: AttachmentKind, name :: String, value :: String }
 
@@ -67,12 +65,9 @@ attachment value =
   , value: D.s "value" value
   }
 
--- | Where Whisper is with a voice message. The transcript exists only once it is done,
--- | so "done without text" or "failed with text" cannot be represented.
 data Transcription = TranscriptPending | Transcribed String | TranscriptFailed String
 derive instance eqTranscription :: Eq Transcription
 
--- | What only a voice message has: its length, its recording, and its transcription.
 type VoiceNote = { durationMs :: Number, recording :: String, transcription :: Transcription }
 
 voiceNote :: Json -> VoiceNote
@@ -93,8 +88,6 @@ voiceOf item = case item.kind of
 isVoice :: Attachment -> Boolean
 isVoice = isJust <<< voiceOf
 
--- | One streamed piece of a recording, decoded once where the recorder hands it over.
--- | 'wire' is the validated JSON exactly as the host expects it (it carries the audio).
 type VoicePiece = { recording :: String, index :: Int, final :: Boolean, wire :: Json }
 
 voicePiece :: Json -> Either String VoicePiece
@@ -549,8 +542,6 @@ preferences group value =
   ,workspaces:workspaces $ D.get "workspaces" value,workspaceRevision:D.n "workspace_revision" value
   ,scrollPosition:if D.valid $ D.get "chatPosition" value then Just $ Browser.scrollPosition $ D.get "chatPosition" value else Nothing}
 
--- Missing optional fields are supported for cached installations. Present values
--- must have the wire type we consume; malformed responses never replace state.
 type Check = Json -> Either String Unit
 
 primitive :: String -> (Json -> Boolean) -> Check

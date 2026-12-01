@@ -19,7 +19,6 @@ import Sapiens.Navigation as N
 
 data SnapshotChange = KeepSnapshot | ReplaceSnapshot {snapshot :: X.Snapshot, content :: X.SnapshotContent}
 
--- Pure application decisions. Commands are interpreted by Sapiens.Effects.
 data Action
   = RegistryReceived Int String {records :: Array X.Corpora, localAvailable :: Boolean}
   | Entered X.Corpora (Maybe X.Snapshot)
@@ -298,7 +297,6 @@ update action m = case action of
         _ -> Unchanged
   RetryDocument key -> Changed (m {documents=O.delete key m.documents}) [LoadDocument]
   Draft value -> Changed (m {drafts=O.insert m.selected value m.drafts}) [ResizeComposer,UpdateMention,SavePreferences]
-  -- Voice messages go out one by one, in order, as each transcript is ready (Sapiens.Voice).
   Send -> case submission m of
     Nothing -> Unchanged
     Just _ | A.any X.isVoice (M.attachments m) -> Commands [Dispatch Shell.VoiceSend]

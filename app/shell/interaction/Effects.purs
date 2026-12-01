@@ -164,7 +164,6 @@ runUpdate runtime dispatch action = do
               true, Just (Updates.Applied _) -> pure unit
               _, _ -> fallback
       where
-      -- Elapsed time can change while a provider is silent; it needs no network request.
       tickProgress = later 1000.0 $ inEpoch epoch \m -> when (m.active == active && m.pollGeneration == generation && not m.env.hidden) do
         now <- liftEffect B.now
         H.modify_ _ {now=now}

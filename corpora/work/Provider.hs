@@ -52,7 +52,7 @@ instance FromJSON ProviderEvent where
    "turn.failed" -> pure (ProviderFailed (Object o))
    "item.started" -> itemEvent True =<< o .: "item"
    "item.completed" -> itemEvent False =<< o .: "item"
-   _ -> pure OtherEvent -- Provider protocols may add events we do not consume.
+   _ -> pure OtherEvent
   where
   itemEvent started = withObject "Provider item" $ \item -> do
    kind <- item .: "type" :: Parser Text

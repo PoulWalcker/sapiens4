@@ -15,8 +15,6 @@ import qualified Data.Text.Encoding as TE
 legacyJSON :: B.ByteString -> Either String B.ByteString
 legacyJSON bytes = TE.encodeUtf8 . T.pack . renderLegacy <$> parseLegacy bytes
 
--- Python receipt hashes distinguish integers from floats (including -0.0).
--- Preserve that distinction while parsing; Aeson's numeric Value cannot do so.
 data LegacyValue
  = LegacyObject (M.Map String LegacyValue)
  | LegacyArray [LegacyValue]

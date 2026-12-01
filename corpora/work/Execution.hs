@@ -36,8 +36,6 @@ import qualified GroupChat as G
 data ConversationArchive = ConversationArchive Text [Value]
 data Retention = Retention Value [ConversationArchive]
 
--- Archive decisions depend only on the snapshot. Writing archives still precedes
--- saving the reduced state, so interruption cannot discard unarchived history.
 retainConversation :: Value -> Retention
 retainConversation state = foldl (apply bounded) (foldl (apply counted) (Retention state []) fields) fields
  where

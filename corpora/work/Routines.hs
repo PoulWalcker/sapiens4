@@ -42,8 +42,6 @@ instance FromJSON Routine where
   count <- o .:? "runCount" .!= 0
   unless (count >= 0) (fail "Invalid routine run count")
   Routine <$> o .: "id" <*> o .: "owner" <*> o .: "prompt" <*> o .: "minutes" <*> pure due <*> pure count <*> o .:? "paused" .!= False <*> pure (foldr KM.delete o ["id","owner","prompt","minutes","runCount","paused"])
--- The persisted due-time spelling participates in deterministic occurrence IDs.
--- Retain it until the deadline changes, including legacy fractional precision.
 instance ToJSON Routine where
  toJSON r = mergeFields [("id",str (routineId r)),("owner",str (routineOwner r)),("prompt",str (routinePrompt r)),("minutes",toJSON (routineMinutes r)),("nextDue",if parseTime (at (Object (routineFields r)) "nextDue") == Just (routineDue r) then get (Object (routineFields r)) "nextDue" else str (timestamp (routineDue r))),("runCount",num (routineCount r)),("paused",Bool (routinePaused r))] (Object (routineFields r))
 readRoutines :: Service -> IO [Routine]

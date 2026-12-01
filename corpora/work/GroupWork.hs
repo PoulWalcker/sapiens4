@@ -15,7 +15,6 @@ import Types
 import qualified Store as DB
 import GroupModel
 
--- Parsing preserves the established wire format; decisions below use typed values.
 data GroupTask = GroupTask
  { identity :: TaskId, title :: Text, body :: Text, assignee :: AgentId
  , state :: TaskState, deleted :: Bool, revision :: Int, metadata :: Object
@@ -91,7 +90,6 @@ settleTaskResult time completion task =
  in if stale then (changed,StaleResultRecorded)
     else (changed { state=if completedStatus completion.status then TaskDone else Backlog, revision=task.revision+1, metadata=KM.insert "updated_by" (toJSON completion.owner) metadata },TaskUpdated)
 
--- Only these adapters acquire time/identity, authorize actors and persist changes.
 taskResult :: Either TaskError a -> IO a
 taskResult = either reject pure
  where

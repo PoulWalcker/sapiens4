@@ -44,8 +44,6 @@ instance Wire CallState where
 instance FromJSON CallState where parseJSON = parseWire
 instance ToJSON CallState where toJSON = str . wireName
 
--- A finished call owns its required reply and determines its terminal node.
--- Active/stopped calls retain the node needed for retry and have no output.
 data CallResult = Answered Text | UnresolvedResult Text | HandedOff Text | NeedsClarification Text deriving (Eq, Show)
 data CallProgress = QueuedAt Node | RunningAt Node | FailedAt Node | InterruptedAt Node | CancelledAt Node | FinishedCall CallResult deriving (Eq, Show)
 data WorkCall = WorkCall
@@ -367,7 +365,6 @@ data DecisionStep
  | DelegateRequest Text
  deriving (Eq, Show)
 
--- Decide from an immutable snapshot. The runtime interprets only the resulting work.
 advanceDecision :: AgentId -> DecisionResponse -> Workload -> WorkCall -> Either DecisionError DecisionStep
 advanceDecision chief response work call = case decisionBody response of
  ReplyNow reply
@@ -491,8 +488,6 @@ pendingWorks s = do
       message=obj [("role",str "user"),("content",str (callRequest c)),("turn",toJSON (callIdentity c)),("time",str time),("origin",origin)]
   modifyState s a $ \state -> if isJust (findId (runIdText (callIdentity c)) (items state "turns")) then state else appendItems "chat" [message] (appendItems "turns" [turn] state)
   DB.project s a
--- Called under the service lock, so matching and resuming are one operation.
--- An ordinary Chief reply is unambiguous only when one of its tasks is waiting.
 waitingClarification :: Service -> Text -> IO (Maybe Text)
 waitingClarification s a = do
  chief <- DB.mainAgent s

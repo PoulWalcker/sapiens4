@@ -108,11 +108,8 @@ connectionResult reachable = case _ of
   ChangingLifecycle _ -> ChangingLifecycle reachable
   _ -> if reachable then Online else Offline
 
--- | Where a recording is in its life. The recorder exists only while recording, and how it
--- | ends is decided once, when Stop or Send is pressed.
 data RecordingPhase = Starting | Recording Voice | Stopping StopAction
 
--- | What happens when recording stops: keep the voice messages for review, or send them.
 data StopAction = Review | SendAfter
 derive instance eqStopAction :: Eq StopAction
 
@@ -126,20 +123,13 @@ phaseRecorder = case _ of
   Recording recorder -> Just recorder
   _ -> Nothing
 
--- | One voice recording in progress. Pieces wait in 'queue' and are uploaded one at a time,
--- | in order, to 'path' (captured when recording started, so switching chats cannot redirect them).
--- | Uploading runs alongside recording, so its state stays separate from 'phase'.
 type VoiceSession =
   { owner :: String, path :: String, epoch :: Int, phase :: RecordingPhase, subscription :: SubscriptionId
   , queue :: Array X.VoicePiece, sending :: Boolean, attempts :: Int, pieces :: Int
   , recording :: Maybe String, elapsed :: Number }
 
--- | One chat's voice messages being sent one by one, in order, each as soon as its own
--- | transcript is ready. Kept per chat ('outboxes'), so one chat never blocks another.
--- | 'epoch' ties it to the corpora it was started in: after a switch it is dropped, never sent elsewhere.
 type Outbox = { epoch :: Int, path :: String, text :: String, others :: Array String, voices :: Array String, sending :: Boolean }
 
--- | The selected chat is recording or sending voice messages, so it must not send anything else yet.
 voiceBusy :: Model -> Boolean
 voiceBusy m = O.member m.selected m.outboxes || case m.voice of
   Just v -> v.owner == m.selected
@@ -242,7 +232,6 @@ draft m = fromMaybe "" $ O.lookup m.selected m.drafts
 attachments :: Model -> Array X.Attachment
 attachments m = fromMaybe [] $ O.lookup m.selected m.attachments
 
--- A message carries all ordinary attachments and at most one voice clip.
 ordinaryAttachmentCount :: Model -> Int
 ordinaryAttachmentCount = A.length <<< A.filter (not <<< X.isVoice) <<< attachments
 
@@ -287,9 +276,6 @@ project raw m = projectSnapshot (X.snapshot raw) m
 projectSnapshot :: X.Snapshot -> Model -> Model
 projectSnapshot snapshot m = withWorkspaces snapshot.preferences m { snapshot=snapshot, agents=agents, messages=messages, selected=id, groupView=groupView, scope=scope, attachments=refreshed }
   where
-  -- Voice chips waiting in the composer pick up their transcript as the host finishes it. A chip the
-  -- host had before but no longer has was sent or removed on another device and leaves; a chip the host
-  -- has not seen yet was just added here and stays; a new chip on the host was added elsewhere and appears.
   refreshed = O.mapWithKey syncDrafts (O.union m.attachments (map (const []) snapshot.attachment_drafts))
   syncDrafts owner items =
     let latest = fromMaybe [] (O.lookup owner snapshot.attachment_drafts)
@@ -407,7 +393,6 @@ valueOf = case _ of
   Ready _ value -> Just value
   _ -> Nothing
 
--- | Chips this device saved but the host refused (already sent from another device) leave the composer.
 dropRejected :: Json -> Json -> O.Object (Array X.Attachment) -> O.Object (Array X.Attachment)
 dropRejected sent kept = O.mapWithKey (\owner items -> A.filter (\item -> not (A.elem item.id (ids owner sent)) || A.elem item.id (ids owner kept)) items)
   where

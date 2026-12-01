@@ -181,7 +181,6 @@ desktopSession memory probe args host configRoot = do
       procedure hwnd message wparam lparam = case message of
         0x06 | wparam .&. 0xffff == 0 -> focusedWindow >>= writeIORef focusRef >> defaultProc hwnd message wparam lparam
         0x07 -> do
-          -- Reactivation otherwise focuses the outer window and drops typed input.
           dead <- readIORef closing
           unless dead $ do
             previous <- readIORef focusRef

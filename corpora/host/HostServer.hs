@@ -175,7 +175,6 @@ openLocal clock gate reporterRef browser startWorkers choice root requested mana
         readMVar heartbeat >>= mapM_ cancel
         readMVar shutdown >>= id
         readMVar transcriber >>= id
-        -- Children can retain Windows socket handles until their work is stopped.
         Service.closeService service
         void (waitCatch worker)
         Socket.close socket
@@ -228,7 +227,6 @@ application service bridge registry onboarding port req respond
       (updatesSocket s) (\_ send -> send (jsonResponse 400 (obj [("error",str "WebSocket upgrade required")]))) req respond
  | otherwise = httpApplication service bridge registry onboarding port req respond
 
--- One metadata sampler per service, asleep when no window is subscribed.
 watchSnapshotFiles :: Service -> IO ()
 watchSnapshotFiles s = do
  previous <- newIORef M.empty

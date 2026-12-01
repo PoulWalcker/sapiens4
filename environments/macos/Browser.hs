@@ -196,8 +196,6 @@ unloadIdle browser input = do
         u <- obj0 view "URL"
         scheme <- textProp u "scheme"
         actual <- textProp u "path"
-        -- This scheme serves our escaped, read-only text wrapper. Other URLs,
-        -- unsaved pages, and tabs with navigation history keep their view.
         when (hidden && not (loading || back || forward) && scheme == "sapiens-file" && actual == path) $ do
             exists <- doesFileExist (T.unpack path)
             when exists $ releaseTab browser identity tab

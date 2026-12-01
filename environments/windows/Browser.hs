@@ -294,7 +294,6 @@ positionGuest browser = do
   let active = string (field "owner" message) ++ "/" ++ string (field "active" message)
       shown = boolean $ field "visible" message
   unless dead $ do
-    -- Menus must hide native panes even while tab creation is pending or failed.
     forM_ (M.toList current) $ \(key, tab) -> unless (shown && key == active) $
       void $ showWindow (container $ tabView tab) 0
     when shown $ forM_ (M.lookup active current) $ \tab -> do
