@@ -318,7 +318,7 @@ runBridge b = loop 1
             writeIORef (bridgeError b) ""
             pure updated
           receive
-    receive
+    race_ receive (awaitNoBrowser (bridgeCrypto b))
    case result of
     Right () -> loop 1
     Left (e::SomeException) -> do
