@@ -189,16 +189,7 @@ normalizeRelays :: FilePath -> A.Store -> IO ()
 normalizeRelays root store = do
  saved <- maybe (object []) id <$> A.getValue store "local/registry"
  when (field "relay_servers" saved==Null) $ do
-  let builtin ident name url = object
-       [ "id" .= (ident::T.Text)
-       , "name" .= (name::T.Text)
-       , "address" .= (url<>"/beta")
-       , "available" .= True
-       , "archived" .= False
-       , "builtin" .= True
-       , "connection" .= object ["format" .= ("sapiens-relay-connection-v1"::T.Text),"relay" .= (url::T.Text),"beta" .= True] ]
-      initial=[builtin "sapiens-beta" "Sapiens4 beta" "https://remote-relay.sapiens4.ai",builtin "utana-beta" "Utana beta" "https://remote-relay.utana.group"]
-      locals=case fromJSON (field "locals" saved) of Success xs -> xs; Error _ -> []
+  let locals=case fromJSON (field "locals" saved) of Success xs -> xs; Error _ -> []
       folders="":map (("corporas" </>) . T.unpack) locals
   (servers,selected) <- foldM (\(servers,selected) folder -> do
    path <- safePath root (folder </> "remote-relay.json")
@@ -209,7 +200,7 @@ normalizeRelays root store = do
         row=case existing of
          value:_ -> value
          [] -> object ["id" .= ("imported-relay-"<>T.pack (show (length servers))),"name" .= ("Imported relay"::T.Text),"connection" .= connection,"available" .= True,"archived" .= False,"builtin" .= False]
-    pure (if null existing then servers++[row] else servers,if null folder then field "id" row else selected)) (initial,String "sapiens-beta") folders
+    pure (if null existing then servers++[row] else servers,if null folder then field "id" row else selected)) ([],String "sapiens-beta") folders
   A.putValue store "local/registry" (put "relay_servers" (object ["servers" .= servers,"selected" .= selected,"revision" .= (1::Int),"beta_accepted" .= False]) saved)
 
 corporaFingerprint :: FilePath -> IO Value

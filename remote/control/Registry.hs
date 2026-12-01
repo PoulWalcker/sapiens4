@@ -40,6 +40,7 @@ openedHosts host = do
 data Registry = Registry
  { registryService :: Service, registryBridge :: Bridge
  , registryOpenChild :: StorageChoice -> FilePath -> IO LocalHost
+ , registryBuiltins :: [BuiltinRelay]
  , registryGuard :: MVar (), registrySaved :: IORef Value
  , registryLocals :: IORef (M.Map Text LocalHost)
  , registryClients :: IORef (M.Map Text Client)
@@ -60,7 +61,8 @@ newRegistry :: Service -> Bridge -> (StorageChoice -> FilePath -> IO LocalHost) 
 newRegistry service bridge openChild = do
  saved <- loadValue service "local/registry" (obj [("locals",arr []),("remotes",empty)])
  void (Service.corporaIdentity service)
- registry <- Registry service bridge openChild <$> newMVar () <*> newIORef saved
+ builtins <- builtinRelays <$> readEndpoints
+ registry <- Registry service bridge openChild builtins <$> newMVar () <*> newIORef saved
    <*> newIORef M.empty <*> newIORef M.empty
    <*> newIORef M.empty <*> newIORef M.empty <*> newIORef False <*> newMVar Nothing
  recoverRelays registry
@@ -288,7 +290,8 @@ recoverRelays registry = do
  saved <- readIORef (registrySaved registry)
  let state=get saved "relay_servers"
  when (boolean (get state "reset_pending")) $ do
-  selected <- maybe (failure 409 "Selected relay is unavailable") pure (findId (at state "selected") (items state "servers"))
+  let servers = items (withBuiltins (registryBuiltins registry) state) "servers"
+  selected <- maybe (failure 409 "Selected relay is unavailable") pure (findId (at state "selected") servers)
   resetConnections registry (get selected "connection")
   writeIORef (registrySaved registry) (put "remotes" empty (put "relay_servers" (remove ["reset_pending"] state) saved))
   saveRegistry registry
@@ -296,14 +299,25 @@ recoverRelays registry = do
 relayState :: Registry -> IO Value
 relayState registry = do
  saved <- readIORef (registrySaved registry)
- if has saved "relay_servers" then pure (get saved "relay_servers") else do
-  relays <- builtinRelays <$> readEndpoints
-  let builtin identity name relay available = obj [("id",str identity),("name",str name),("address",str $ relay <> "/beta"),("available",Bool available),("archived",Bool False),("builtin",Bool True),("connection",obj [("format",str connectionFormat),("relay",str relay),("beta",Bool True)])]
-      initial = [builtin (builtinId relay) (builtinName relay) (builtinOrigin relay) (builtinAvailable relay) | relay <- relays]
-  let state = obj [("servers",arr initial),("selected",str "sapiens-beta"),("revision",num 1),("beta_accepted",Bool False)]
+ let builtins = registryBuiltins registry
+ if has saved "relay_servers" then pure (withBuiltins builtins (get saved "relay_servers")) else do
+  let state = obj [("servers",arr (map builtinRow builtins)),("selected",str "sapiens-beta"),("revision",num 1),("beta_accepted",Bool False)]
   writeIORef (registrySaved registry) (put "relay_servers" state saved)
   saveRegistry registry
   pure state
+
+builtinRow :: BuiltinRelay -> Value
+builtinRow relay = obj
+ [("id",str (builtinId relay)),("name",str (builtinName relay)),("address",str $ origin <> "/beta")
+ ,("available",Bool (builtinAvailable relay)),("archived",Bool False),("builtin",Bool True)
+ ,("connection",obj [("format",str connectionFormat),("relay",str origin),("beta",Bool True)])]
+ where origin = builtinOrigin relay
+
+withBuiltins :: [BuiltinRelay] -> Value -> Value
+withBuiltins builtins state = put "servers" (arr (map current builtins ++ filter (not . boolean . (`get` "builtin")) rows)) state
+ where
+ rows = items state "servers"
+ current relay = let row = builtinRow relay in maybe row (\saved -> put "archived" (get saved "archived") row) (findId (builtinId relay) rows)
 
 findRelay :: Value -> Text -> IO Value
 findRelay state identity = maybe (failure 404 "Unknown relay server") pure $ findId identity (items state "servers")
@@ -331,6 +345,7 @@ planRelayChange key state input = do
  row <- if T.null identity then pure Null else maybe (Left (APIError 404 "Unknown relay server")) Right (findId identity (items state "servers"))
  (changed,reset) <- case action of
   "save" -> do
+   check (not (boolean (get row "builtin"))) 409 "Built-in relays cannot be edited."
    let name = at input "name"
    check (not (T.null $ T.strip name) && T.length name <= 200) 400 "Enter a name (up to 200 characters)."
    connection <- either (\(APIError _ message) -> Left (APIError 409 message)) Right (connectionValue (get input "connection"))
