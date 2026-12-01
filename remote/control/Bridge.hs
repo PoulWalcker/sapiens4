@@ -29,7 +29,8 @@ import Data.Text (Text)
 data Bridge = Bridge
  { bridgeCrypto :: BrowserCrypto, bridgeService :: Service, bridgeConfig :: MVar Value
  , bridgeError :: IORef Text, bridgeContact :: IORef Value, bridgeConnections :: IORef (S.Set Text)
- , bridgeThread :: MVar (Maybe (Async ())), bridgeKeyring :: MVar (Maybe HostKeys) }
+ , bridgeThread :: MVar (Maybe (Async ())), bridgeKeyring :: MVar (Maybe HostKeys)
+ , bridgeAwaitingBrowser :: IORef Bool }
 saveRelay :: Bridge -> Value -> IO ()
 saveRelay b = saveValue (bridgeService b) "local/relay"
 expiry :: Value -> Double
@@ -39,7 +40,7 @@ newBridge :: BrowserCrypto -> Service -> IO Bridge
 newBridge browser service = do
  config <- newMVar Null
  b <- Bridge browser service config <$> newIORef "" <*> newIORef Null <*> newIORef S.empty <*> newMVar Nothing
-  <*> newMVar Nothing
+  <*> newMVar Nothing <*> newIORef False
  loaded <- try $ do
   saved <- loadValue service "local/device" Null
   if saved==Null then pure Null else do
@@ -102,6 +103,7 @@ bridgeStatus b = withMVar (bridgeConfig b) $ \config -> do
  relay <- savedRelay b
  errorText <- readIORef (bridgeError b)
  contact <- readIORef (bridgeContact b)
+ awaiting <- readIORef (bridgeAwaitingBrowser b)
  finger <- if get config "peer" /= Null then str <$> fingerprint (get config "peer") else pure Null
  let pending = get config "pending"; live = expiry (get config "expires") > time
  pendingInfo <- if pending /= Null && live then do
@@ -114,7 +116,7 @@ bridgeStatus b = withMVar (bridgeConfig b) $ \config -> do
   ("local_relay",Bool (local/=empty)),("configured_relay",get relay "relay"),("paired",Bool (get config "peer"/=Null)),
   ("relay",get config "relay"),("paired_at",get config "paired_at"),("last_connected_at",get config "last_connected_at"),
   ("device_info",fallback (get config "device_info") empty),("fingerprint",finger),("pending",pendingInfo),
-  ("expires",get config "expires"),("error",str errorText),("last_contact",contact)])
+  ("expires",get config "expires"),("error",str errorText),("last_contact",contact),("awaiting_browser",Bool awaiting)])
 createPairing :: Bridge -> Value -> IO Value
 createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
  require (current==Null) 409 "Revoke the existing pairing before creating another"
@@ -282,7 +284,7 @@ runBridge b = loop 1
  loop delay = do
   config <- readMVar (bridgeConfig b)
   if config==Null then threadDelay 500000 >> loop 1 else do
-   awaitBrowser (bridgeCrypto b)
+   bracket_ (writeIORef (bridgeAwaitingBrowser b) True) (writeIORef (bridgeAwaitingBrowser b) False) (awaitBrowser (bridgeCrypto b))
    result <- try $ bracket (openSocket config) closeSocket $ \client -> do
     writeIORef (bridgeError b) ""
     seconds >>= writeIORef (bridgeContact b) . toJSON
