@@ -76,18 +76,18 @@ readNativeDevice clock = do
  command binary arguments = do
   environment <- filter ((/=powershellModulePath) . fst) <$> getEnvironment
   (status,output,_) <- readCreateProcessWithExitCode (proc binary arguments)
-   {env=Just environment,use_process_jobs=True,detach_console=os=="mingw32"} ""
+   {env=Just environment,use_process_jobs=True,detach_console=nativeOS==Windows} ""
   pure (if status==ExitSuccess then Just (T.strip (T.pack output)) else Nothing)
- lookupDevice = case os of
-  "darwin" -> do
+ lookupDevice = case nativeOS of
+  MacOS -> do
    output <- command "/usr/sbin/ioreg" ["-rd1","-c","IOPlatformExpertDevice"]
    let extract line = case T.splitOn "\"" line of
         _:"IOPlatformUUID":_:value:_ -> Just value
         _ -> Nothing
    pure (output >>= listToMaybe . mapMaybe extract . T.lines >>= deriveDevice MacPlatformUUID)
-  "mingw32" -> do
+  Windows -> do
    let query = "$ErrorActionPreference='Stop'; (Get-CimInstance -ClassName Win32_ComputerSystemProduct -Property UUID).UUID"
    output <- command "powershell.exe" ["-NoProfile","-NonInteractive","-Command",query]
    pure (output >>= deriveDevice WindowsSMBIOSUUID)
-  "linux" -> either (const Nothing) (deriveDevice LinuxMachineID) . TE.decodeUtf8' <$> B.readFile "/etc/machine-id"
+  Linux -> either (const Nothing) (deriveDevice LinuxMachineID) . TE.decodeUtf8' <$> B.readFile "/etc/machine-id"
   _ -> pure Nothing
