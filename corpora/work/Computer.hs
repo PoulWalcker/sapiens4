@@ -171,13 +171,16 @@ computerMain root args = do
   _ -> failure 400 "Usage: sapiens4 computer launch Application"
 
 data Foreground = Foreground FilePath (Maybe UTCTime) (Maybe Text)
+frontmostBundleScript :: String
+frontmostBundleScript = "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js"
+
 captureForeground :: Clock.Clock -> FilePath -> FilePath -> IO Foreground
 captureForeground clock root workdir = do
  let marker=workdir</>".computer-used"
  before <- try (getModificationTime marker)
  managed <- doesFileExist (workdir</>"host-control.json")
  captured <- try $ if not managed then pure Nothing else if os=="darwin" then do
-   (code,out,_) <- invoke clock "osascript" ["-l","JavaScript","-e","ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js"] 5
+   (code,out,_) <- invoke clock "osascript" ["-l","JavaScript","-e",frontmostBundleScript] 5
    let bundle=T.strip (T.pack out)
    pure (if code==ExitSuccess && bundle `elem` ["com.sapiens4.desktop","com.openai.codex","com.google.Chrome","com.apple.Safari","com.microsoft.edgemac","org.mozilla.firefox"] then Just bundle else Nothing)
   else if os `elem` ["mingw32","linux"] then do

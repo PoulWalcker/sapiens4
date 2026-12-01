@@ -199,9 +199,12 @@ normalizeRelays root store = do
     let existing=filter ((==connection) . field "connection") servers
         row=case existing of
          value:_ -> value
-         [] -> object ["id" .= ("imported-relay-"<>T.pack (show (length servers))),"name" .= ("Imported relay"::T.Text),"connection" .= connection,"available" .= True,"archived" .= False,"builtin" .= False]
+         [] -> object
+          [ "id" .= ("imported-relay-"<>T.pack (show (length servers))),"name" .= ("Imported relay"::T.Text),"connection" .= connection
+          , "available" .= True,"archived" .= False,"builtin" .= False ]
     pure (if null existing then servers++[row] else servers,if null folder then field "id" row else selected)) ([],String "sapiens-beta") folders
-  A.putValue store "local/registry" (put "relay_servers" (object ["servers" .= servers,"selected" .= selected,"revision" .= (1::Int),"beta_accepted" .= False]) saved)
+  let relays = object ["servers" .= servers,"selected" .= selected,"revision" .= (1::Int),"beta_accepted" .= False]
+  A.putValue store "local/registry" (put "relay_servers" relays saved)
 
 corporaFingerprint :: FilePath -> IO Value
 corporaFingerprint root = do

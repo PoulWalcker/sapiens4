@@ -28,7 +28,8 @@ import qualified System.Posix.Unistd as Posix
 
 openCorpora :: FilePath -> IO App.Store
 openCorpora root = do
- store <- openVersioned A.defaultOptions (root </> "corpora.lmdb") (root </> "corpora.sqlite3") (Upgrade.corpora root) (Upgrade.corporaFingerprint root) Lifecycle.corpora
+ store <- openVersioned A.defaultOptions (root </> "corpora.lmdb") (root </> "corpora.sqlite3")
+  (Upgrade.corpora root) (Upgrade.corporaFingerprint root) Lifecycle.corpora
  TypedFiles.migrateIdentity (root </> "corpora-identity.json") `onException` App.closeStore store
  pure store
 

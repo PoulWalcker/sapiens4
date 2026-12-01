@@ -60,4 +60,5 @@ prepare options target = do
    syncParent target
 
 newOptions :: A.Options -> K.Options
-newOptions opts = K.Options (case A.historyPolicy opts of A.KeepHistory->K.KeepHistory;A.CurrentOnly->K.CurrentOnly) (A.initialMapBytes opts) (A.maximumMapBytes opts)
+newOptions opts = K.Options history (A.initialMapBytes opts) (A.maximumMapBytes opts)
+ where history = case A.historyPolicy opts of A.KeepHistory -> K.KeepHistory; A.CurrentOnly -> K.CurrentOnly
