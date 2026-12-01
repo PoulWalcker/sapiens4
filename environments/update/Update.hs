@@ -1,6 +1,6 @@
 module Update
  ( UpdateBusy(..), UpdateHandoff(..), updateAndRestart, updateMode
- , candidateReady, reportCandidateFailure, preparingUpdate, tryUpdate, sendUpdateCommand
+ , candidateReady, reportCandidateFailure, preparingUpdate, sendUpdateCommand
  , UpdateNotice(..), updateOffer, renderUpdateNotice
  ) where
 
@@ -35,8 +35,6 @@ import UpdateBackup
 import Installation
 import HostUpdateProtocol
 
-tryUpdate :: IO a -> IO (Either SomeException a)
-tryUpdate = trySynchronous
 
 candidateReady :: (HostCommand -> IO (Maybe HostReply)) -> IO ()
 candidateReady send = do
@@ -141,7 +139,7 @@ updateAndRestart handoff directories = do
       unmask $ do
        showPreparing handoff
        await listenTimeout coordinator CoordinatorListening
-       (quiet >> savePreferences handoff) `onException` void (tryUpdate (commandHost handoff Resume))
+       (quiet >> savePreferences handoff) `onException` void (trySynchronous (commandHost handoff Resume))
        stopHost handoff
       candidateOwnership coordinator True)
      `onException` candidateOwnership coordinator False
@@ -201,7 +199,7 @@ renderUpdateNotice notice = case notice of
 
 updateOffer :: IO UpdateNotice
 updateOffer = do
- result <- tryUpdate $ do
+ result <- trySynchronous $ do
   (root,owner) <- installed
   manager <- newManager tlsManagerSettings
   discoverRelease manager root owner
@@ -280,7 +278,7 @@ updateMode args = case args of
  ["--update-recover"] -> report (coordinate RecoverOrLaunch) >> pure True
  _ -> pure False
  where
- report action = tryUpdate action >>= either (\problem -> showUpdateError (displayException problem) >> exitFailure) pure
+ report action = trySynchronous action >>= either (\problem -> showUpdateError (displayException problem) >> exitFailure) pure
 
 data Dispatch = Running | Launch Version | Recover
 
@@ -308,11 +306,11 @@ coordinateWith clock intent = do
     nonce <- freshAttemptId
     let backup = backupPath root nonce
         discardUnpublished = do
-         decision <- tryUpdate (readUpdateState root)
+         decision <- trySynchronous (readUpdateState root)
          case decision of
           Right (Settled unchanged) | unchanged == selected -> discard [versionPath root next,backup]
           _ -> pure ()
-    result <- tryUpdate $ flip onException discardUnpublished $ do
+    result <- trySynchronous $ flip onException discardUnpublished $ do
      originalData <- canonicalizePath (dataRoot directories)
      originalConfig <- canonicalizePath (configRoot directories)
      let originalRoots = UpdateRoots {dataRoot=originalData, configRoot=originalConfig}
@@ -382,7 +380,7 @@ runCandidate clock root pending = mask $ \restore -> withCandidate clock (versio
    selection <- maybe (fail "Update decision changed before Ready") pure (commitSelection pending state)
    writeUpdateState root (Settled selection)
    candidateOwnership candidate True)
-   `onException` (tryUpdate (candidateOwnership candidate False) >>= either (throwIO . CandidateNotJoined) pure)
+   `onException` (trySynchronous (candidateOwnership candidate False) >>= either (throwIO . CandidateNotJoined) pure)
   restore $ do
    sendCandidate candidate (renderCoordinatorMessage Commit)
    await activeTimeout candidate CandidateActive

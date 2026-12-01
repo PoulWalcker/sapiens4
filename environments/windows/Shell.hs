@@ -38,6 +38,7 @@ import System.Environment
 import System.FilePath
 import System.IO
 import qualified Clock
+import Synchronous (trySynchronous)
 import System.Process (createProcess, proc)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as B
@@ -135,7 +136,7 @@ desktopSession memory probe args host configRoot = do
         preparing <- Update.preparingUpdate
         already <- if preparing then pure True else atomicModifyIORef' updating (\old -> (True,old))
         unless already $ void $ async $ do
-          result <- Update.tryUpdate $ do
+          result <- trySynchronous $ do
             directory <- readIORef activeRoot
             let flush = do
                   nonce <- UUID.toString <$> UUID.nextRandom

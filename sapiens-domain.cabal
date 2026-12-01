@@ -102,8 +102,8 @@ common host
     HostServer,
     Service,
     Store,
-    Synchronous,
     Clock,
+    Synchronous,
     Endpoints,
     Cancellation,
     Types,
@@ -175,13 +175,13 @@ executable sapiens-macos
     HostUpdateProtocol,
     DesktopStorage,
     Clock,
+    Synchronous,
     Endpoints,
     Cancellation,
     Types,
     Application,
     Browser,
     Icon,
-    Synchronous,
     Update,
     UpdateBackup
   main-is: MacMain.hs
@@ -234,6 +234,7 @@ common windows-host
     LegacyReceipt,
     DesktopStorage,
     Clock,
+    Synchronous,
     Endpoints,
     Cancellation,
     Types,
@@ -242,7 +243,6 @@ common windows-host
     Native,
     Navigation,
     Shell,
-    Synchronous,
     Update,
     UpdateBackup
   if os(windows)

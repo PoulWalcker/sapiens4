@@ -3,6 +3,7 @@ module Main where
 
 import Types
 import qualified Clock
+import Synchronous (trySynchronous)
 #if defined(mingw32_HOST_OS) || defined(darwin_HOST_OS)
 import Installation (checkCandidateData, withConfigAccess, withInstalledVersion)
 #endif
@@ -151,18 +152,15 @@ hostMain root args = do
         command <- getLine
         let (verb,token) = break (==' ') command
             reply message = putStrLn ("UPDATE:" ++ token ++ " " ++ Update.renderHostReply message)
-            synchronous problem = case fromException problem :: Maybe SomeAsyncException of
-             Just _ -> Nothing
-             Nothing -> Just problem
             reportIdle action = do
-             result <- tryJust synchronous (Clock.within (serviceClock (hostService host)) idleReportTimeout action)
+             result <- trySynchronous (Clock.within (serviceClock (hostService host)) idleReportTimeout action)
              reply $ case result of
               Right (Just True) -> Update.Quiet
               Right (Just False) -> Update.Busy
               _ -> Update.CommandError
              commands
             finishUpdate action response after = do
-             result <- tryJust synchronous action
+             result <- trySynchronous action
              case result of
               Right () -> reply response >> after >> commands
               Left _ -> reply Update.CommandError >> shutdown
@@ -173,7 +171,7 @@ hostMain root args = do
          Just Update.PrepareReady -> finishUpdate (hostPrepareReady host) Update.Prepared (pure ())
          Just Update.Activate -> finishUpdate (hostActivate host) Update.Active $ do
           reporters <- readIORef (serviceTelemetry (hostService host))
-          void $ tryJust synchronous $ forM_ reporters $ \reporter -> Telemetry.emit reporter Telemetry.AppUpdated
+          void $ trySynchronous $ forM_ reporters $ \reporter -> Telemetry.emit reporter Telemetry.AppUpdated
          Nothing | verb == Update.hostStopLine -> shutdown
                  | otherwise -> commands
    commands `catch` \(_::IOException) -> shutdown

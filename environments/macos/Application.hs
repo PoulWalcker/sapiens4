@@ -5,6 +5,7 @@ module Application where
 
 import Control.Concurrent
 import qualified Clock
+import Synchronous (trySynchronous)
 import Control.Concurrent.Async
 import Control.Exception
 import Control.Monad
@@ -827,11 +828,11 @@ beginUpdate :: Application -> IO ()
 beginUpdate application = do
     busy <- atomicModifyIORef' (starting application) (\value -> (True,value))
     if busy then reportUpdate application Update.UpdateBlocked else do
-        saved <- Update.tryUpdate (saveWindowFrame application)
+        saved <- trySynchronous (saveWindowFrame application)
         case saved of
             Left _ -> writeIORef (starting application) False >> reportUpdate application Update.UpdateFailed
             Right () -> void $ async $ do
-                result <- Update.tryUpdate $ do
+                result <- trySynchronous $ do
                     server <- readIORef (child application) >>= maybe (fail "Open a Workspace before updating") pure
                     config <- configDirectory
                     let stop = do

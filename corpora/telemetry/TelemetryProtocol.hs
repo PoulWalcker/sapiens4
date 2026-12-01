@@ -29,7 +29,7 @@ boundedObject = withObject "bounded object" $ \o -> do
  unless (KM.size o <= objectFieldLimit && all validName (KM.keys o)) (fail "Too many fields or invalid field name")
  pure o
 
-data Envelope = Envelope { envelopeInstallation :: Text, envelopeVersion :: Text, envelopeContext :: Object, envelopeEvents :: [Object] }
+data Envelope = Envelope Text Text Object [Object]
 
 envelope :: Value -> Parser Envelope
 envelope = withObject "telemetry envelope" $ \o -> do

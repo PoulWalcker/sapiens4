@@ -7,7 +7,6 @@ import Control.Monad
 import Data.Aeson hiding (pairs)
 import qualified Data.Map.Strict as Map
 import Data.Char
-import Data.IORef
 import System.Random (randomRIO)
 import Data.Maybe
 import Data.Text (Text)
@@ -15,9 +14,9 @@ import qualified Data.Text as T
 import System.Directory
 import System.Environment
 import System.FilePath
-import System.Info
 import Types
 import Environment (EnvironmentRecord(..), deviceKey, nativeOS, readNativeDevice, sameDevice)
+import TelemetryModel (ClientOS(..))
 import TelemetryWire (osName)
 import qualified Store as DB
 import Memo
@@ -94,11 +93,12 @@ setManifests s row = do
  config <- corporaSettings s
  writeText (root </> "corpora-scope.md") (corporaScope config)
 blindly :: Service -> IO FilePath
-blindly s = fromMaybe (repositoryRoot s </> if os == "mingw32" then "submodules/blindly4/.build/windows/blindly4.exe" else "submodules/blindly4/.build/release/blindly4") <$> lookupEnv "SAPIENS_BLINDLY_BINARY"
+blindly s = fromMaybe (repositoryRoot s </> built) <$> lookupEnv "SAPIENS_BLINDLY_BINARY"
+ where built = if nativeOS == Windows then "submodules/blindly4/.build/windows/blindly4.exe" else "submodules/blindly4/.build/release/blindly4"
 shellQuote :: FilePath -> Text
-shellQuote p = "'" <> T.replace "'" (if os == "mingw32" then "''" else "'\"'\"'") (T.pack p) <> "'"
+shellQuote p = "'" <> T.replace "'" (if nativeOS == Windows then "''" else "'\"'\"'") (T.pack p) <> "'"
 shellCommand :: FilePath -> Text
-shellCommand p = (if os == "mingw32" then "& " else "") <> shellQuote p
+shellCommand p = (if nativeOS == Windows then "& " else "") <> shellQuote p
 randomAvatar :: [Text] -> IO (Text,Text)
 randomAvatar used = do
  let faces=[l<>m<>r | (l,r)<-[("◕","◕"),("◠","◠"),("•","•"),("⌐■","■"),("≧","≦"),("◉","◉"),("^","^"),("¬","¬")],m<-["‿","ᴗ","ω","▽","ᵕ","﹏","o","∇"]]
