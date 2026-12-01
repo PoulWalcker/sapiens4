@@ -7,7 +7,7 @@ module Service
 
 import Control.Concurrent
 import Admission
-import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO)
+import Control.Concurrent.STM (atomically, newTVarIO, readTVar, readTVarIO, retry)
 import Cancellation (isCancelled)
 import Control.Concurrent.Async
 import Control.Exception
@@ -75,7 +75,7 @@ openService clock gate telemetry choice path = do
       guard <- newMVar ()
       stopping <- newIORef False
       worker <- newMVar Nothing
-      runs <- newMVar M.empty
+      runs <- newTVarIO M.empty
       lease <- newIORef Nothing
       endpoint <- newIORef ""
       pulse <- newIORef empty
@@ -135,7 +135,7 @@ startService = E.startExecution
 
 busyService :: Service -> IO Bool
 busyService s = locked s $ do
- runs <- readMVar (serviceRuns s)
+ runs <- readTVarIO (serviceRuns s)
  turns <- DB.turns s
  works <- D.readWorks s
  voices <- busyVoice s
@@ -152,8 +152,7 @@ closeService s = do
   worker <- swapMVar (serviceWorker s) Nothing
   mapM_ cancel worker
   E.stopRuns s
-  let awaitRuns = do runs<-readMVar (serviceRuns s); unless (M.null runs) (threadDelay 50000 >> awaitRuns)
-  awaitRuns
+  atomically (readTVar (serviceRuns s) >>= \runs -> unless (M.null runs) retry)
   (do chief <- DB.mainAgent s
       DB.record s [chief] "corpora" "system.stopped" empty "system" Nothing)
    `finally` (A.closeStore (serviceStore s) `finally` unlockFile (serviceFileLock s))
@@ -184,7 +183,7 @@ snapshotUnlocked s = do
   let a=at row "id"
   notes <- memoMetadata (workspaceRoot s a)
   pure (a,obj [("manager",get (get dir a) "parent"),("notes",notes)])
- runs <- M.elems <$> readMVar (serviceRuns s)
+ runs <- M.elems <$> readTVarIO (serviceRuns s)
  activity <- forM runs $ \run -> do
   value <- readIORef (runActivity run)
   stopping <- atomically (isCancelled (runCancel run))

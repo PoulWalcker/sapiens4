@@ -2,13 +2,12 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module GroupChat where
 
-import Control.Concurrent
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
 import Data.Char
 import Data.IORef
-import Control.Concurrent.STM (atomically)
+import Control.Concurrent.STM (atomically, readTVarIO)
 import Cancellation (signalCancel)
 import Data.List
 import qualified Data.Map.Strict as Map
@@ -50,7 +49,7 @@ findRequest s rid = do
  pure (listToMaybe [(g,r) | (g,r) <- concat requests,requestId r == rid])
 activeRoot :: Service -> Text -> Text -> IO Text
 activeRoot s gid actor = if actor == "admin" then pure "" else do
- runs <- Map.elems <$> readMVar (serviceRuns s)
+ runs <- Map.elems <$> readTVarIO (serviceRuns s)
  requests <- mapM (findRequest s . runId) (filter ((== AgentId actor) . runOwner) runs)
  pure (fromMaybe "" (listToMaybe [at (toJSON r) "root" | Just (g,r) <- requests,at g "id" == gid]))
 submitGroup :: Service -> Text -> Value -> Text -> IO Value
@@ -99,7 +98,7 @@ projectQueuedGroups s = do
    storeGroup s (replace "requests" actual latest)
   projected <- DB.turns s
   state <- agentState s target
-  runs <- Map.elems <$> readMVar (serviceRuns s)
+  runs <- Map.elems <$> readTVarIO (serviceRuns s)
   workloads <- DB.values s DB.Workloads
   when (requestReady (AgentId target) (requestId typed) (map runOwner runs) state workloads projected) $ do
    entry <- maybe (failure 409 "Group request message is missing") pure (findId (at request "message") (items group "messages"))
@@ -258,7 +257,7 @@ actionGroup s gid rid action = do
     void (saveGroup s (put "messages" (arr messages) updated) "admin" "call retried" (str rid))
    else if action == "cancel" then do
     turnResult (validateTurnAction Cancel status)
-    runs <- readMVar (serviceRuns s)
+    runs <- readTVarIO (serviceRuns s)
     case Map.lookup (RunId rid) runs of
      Just run -> atomically (signalCancel (runCancel run))
      Nothing -> modifyTurns s owner (\t -> if turnId t == RunId rid then t { turnStatus = Cancelled } else t)

@@ -3,7 +3,6 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 module Delegation where
 
-import Control.Concurrent
 import qualified Data.Map.Strict as M
 import Control.Exception
 import Control.Monad
@@ -17,7 +16,7 @@ import Data.List.NonEmpty (NonEmpty(..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.ByteString as BS
 import Data.IORef
-import Control.Concurrent.STM (atomically)
+import Control.Concurrent.STM (atomically, readTVarIO)
 import Cancellation (isCancelled)
 import Data.List (find,nub,sort)
 import Data.Maybe
@@ -348,7 +347,7 @@ applyDecision s owner current decision = do
  existing <- case find ((==Just (RunId identity)) . callParent) (workCalls w) of
   Just child -> pure child
   Nothing -> do
-   runs <- readMVar (serviceRuns s)
+   runs <- readTVarIO (serviceRuns s)
    run <- maybe (failure 409 "AgencyRun is no longer active") pure (M.lookup (RunId identity) runs)
    response <- parseValue 409 (parseDecision Delegation) (get record "response")
    case decisionBody response of

@@ -2,12 +2,11 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module Management where
 
-import Control.Concurrent
 import Control.Exception
 import Control.Monad
 import Data.Aeson hiding (pairs)
 import Data.IORef
-import Control.Concurrent.STM (atomically)
+import Control.Concurrent.STM (atomically, readTVarIO)
 import Cancellation (signalCancel)
 import qualified Data.Map.Strict as M
 import Data.Maybe
@@ -211,7 +210,7 @@ updateCorpora s d = do
  require (not (null (keys d)) && all (`elem` ["name","device","scope","revision","archived"]) (keys d)) 400 "Unknown corpora setting"
  cfg <- corporaSettings s
  updated <- validated (reviseCorpora d cfg)
- when (boolean (get d "archived")) $ readMVar (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems
+ when (boolean (get d "archived")) $ readTVarIO (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems
  saveValue s "corpora-settings" updated
  modifyIORef' (servicePulse s) (put "running" (Bool (corporaStatus updated==Active)))
  DB.agents s >>= mapM_ (setManifests s)
@@ -244,7 +243,7 @@ lifecycle :: Service -> Value -> IO Value
 lifecycle s d = do
  request <- validated (lifecycleRequest d)
  cfg <- corporaSettings s
- runs <- readMVar (serviceRuns s)
+ runs <- readTVarIO (serviceRuns s)
  change <- validated (changeLifecycle (not (M.null runs)) request cfg)
  case change of
   LifecycleReplay -> pure ()

@@ -6,7 +6,7 @@ module Execution where
 import Admission (withAdmission)
 import Control.Concurrent
 import Control.Concurrent.Async
-import Control.Concurrent.STM (atomically)
+import Control.Concurrent.STM (atomically, modifyTVar', readTVarIO)
 import Cancellation (newCancellation, signalCancel, isCancelled)
 import Control.Exception
 import Control.Monad
@@ -119,7 +119,7 @@ turnAction s a identity rawAction = do
  turn <- maybe (failure 404 "Unknown active turn") pure (find ((==RunId identity) . turnId) (agentTurns state))
  work <- D.findWork s (RunId identity)
  require (not (maybe False (any ((==Just (RunId identity)) . D.callParent) . D.workCalls . fst) work)) 409 "This request was delegated; use the recipient call controls"
- runs <- readMVar (serviceRuns s)
+ runs <- readTVarIO (serviceRuns s)
  change <- turnResult (controlTurn action (M.member (batchLeader turn) runs) turn state)
  case change of
   SaveTurns changed -> saveState s a changed
@@ -224,7 +224,7 @@ launch s a batch tick slot batching = do
  activity <- newIORef empty
  deadline <- (+1800000000000) <$> getMonotonicTimeNSec
  let run=Run (AgentId a) i slot cancel process activity deadline config
- modifyMVar_ (serviceRuns s) (pure . M.insert i run)
+ atomically (modifyTVar' (serviceRuns s) (M.insert i run))
  DB.pulseCall s tick a "chatInput" slot (nub [at (turnField t "origin") "group" | t <- NE.toList batch,has (turnField t "origin") "group"])
  DB.project s a
  afterCommit s $ void $ forkIOWithUnmask $ \unmask -> do
@@ -233,7 +233,7 @@ launch s a batch tick slot batching = do
   locked s $ finish s run execution result `finally` do
    lease <- readIORef (serviceLease s)
    when (lease==Just (AgentId a,i)) $ writeIORef (serviceLease s) Nothing
-   modifyMVar_ (serviceRuns s) (pure . M.delete i)
+   atomically (modifyTVar' (serviceRuns s) (M.delete i))
    D.pendingWorks s
    G.reconcileGroups s
    G.projectQueuedGroups s
@@ -258,7 +258,7 @@ publish s a tick = forM_ [1,2] $ \slot -> do
    trimConversation s a
 admit :: Service -> Text -> Pulse -> IO ()
 admit s a tick = do
- runs <- readMVar (serviceRuns s)
+ runs <- readTVarIO (serviceRuns s)
  state <- agentState s a
  mapM_ (\(Admission batch slot batching) -> launch s a batch tick slot batching)
   (admission (AgentId a) [(runOwner run,runSlot run) | run <- M.elems runs] state tick)
@@ -308,4 +308,4 @@ startExecution s = modifyMVar_ (serviceWorker s) $ \existing -> case existing of
    writeIORef (servicePulse s) (merge pulse (obj [("running",Bool active),("numbers",numbers)]))
    when active $ onPulse s (Pulse identity Bpm120 (fromIntegral number)))
 stopRuns :: Service -> IO ()
-stopRuns s = readMVar (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems
+stopRuns s = readTVarIO (serviceRuns s) >>= mapM_ (atomically . signalCancel . runCancel) . M.elems

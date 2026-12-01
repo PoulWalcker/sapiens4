@@ -87,7 +87,7 @@ data Service = Service
   , serviceFileLock :: FileLock
   , serviceStopping :: IORef Bool
   , serviceWorker :: MVar (Maybe (Async ()))
-  , serviceRuns :: MVar (Map RunId Run)
+  , serviceRuns :: TVar (Map RunId Run)
   , serviceLease :: IORef (Maybe (AgentId, RunId))
   , serviceEndpoint :: IORef Text
   , servicePulse :: IORef Value
