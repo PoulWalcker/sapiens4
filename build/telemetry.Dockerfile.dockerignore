@@ -8,3 +8,5 @@
 !corpora/
 !corpora/telemetry/
 !corpora/telemetry/TelemetryProtocol.hs
+!corpora/state/
+!corpora/state/Clock.hs
