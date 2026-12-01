@@ -13,6 +13,8 @@ import qualified Data.Text as T
 import qualified Network.HTTP.Client as H
 import Network.HTTP.Types.Method (Method)
 import Network.HTTP.Types.Status (statusCode)
+import Network.HTTP.Types.Header (hContentType)
+import HTTP (jsonMediaType, localHeader)
 import System.IO
 
 data Endpoint = Endpoint String H.Manager (IO Value -> IO Value) Clock.Clock
@@ -136,7 +138,7 @@ request (Endpoint url manager withVersion _) method path body = withVersion $ do
  base <- H.parseRequest (url <> T.unpack path)
  let (headers,payload) = case body of
       Nothing -> ([],BL.empty)
-      Just value -> ([("Content-Type","application/json"),("X-Sapiens-Local","1")],encode value)
+      Just value -> ([(hContentType,jsonMediaType),localHeader],encode value)
  response <- H.httpLbs base
   { H.method = method, H.requestHeaders = headers, H.requestBody = H.RequestBodyLBS payload
   , H.responseTimeout = H.responseTimeoutMicro 30000000, H.redirectCount = 0 } manager

@@ -10,6 +10,7 @@ import qualified Data.Text as T
 import qualified Migrations
 import Network.HTTP.Client
 import qualified Network.HTTP.Types as H
+import HTTP (localHeader)
 import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>))
@@ -46,7 +47,7 @@ adoptCorpora root corpora = do
 fetch :: (BL.ByteString -> Either String a) -> Manager -> Text -> IO a
 fetch decoder manager url = do
  request <- parseUrlThrow (T.unpack url)
- response <- httpLbs request { requestHeaders = [("X-Sapiens-Local", "1")] } manager
+ response <- httpLbs request { requestHeaders = [localHeader] } manager
  either (failure (H.statusCode H.badGateway502) . T.pack) pure (decoder (responseBody response))
 
 catchUp :: Manager -> Text -> K.Store -> EnvironmentId -> Integer -> IO CatchUp

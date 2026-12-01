@@ -25,8 +25,17 @@ respondError action = action `catches`
 jsonMediaType :: B.ByteString
 jsonMediaType = "application/json"
 
+jsonContent :: RequestHeaders -> Bool
+jsonContent headers = (B.takeWhile (/=59) <$> lookup hContentType headers) == Just jsonMediaType
+
 jsonRequest :: Request -> Bool
-jsonRequest req = (B.takeWhile (/=59) <$> lookup hContentType (requestHeaders req)) == Just jsonMediaType
+jsonRequest = jsonContent . requestHeaders
+
+localHeader :: Header
+localHeader = ("X-Sapiens-Local","1")
+
+localIntent :: RequestHeaders -> Bool
+localIntent headers = lookup (fst localHeader) headers == Just (snd localHeader)
 
 bodyObject :: Clock.Clock -> Int -> Request -> IO Value
 bodyObject clock maximumSize req = do

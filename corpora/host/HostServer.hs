@@ -188,7 +188,7 @@ localRequest port write headers = do
      allowed = map (TE.encodeUtf8 . (<> ":"<>T.pack (show port))) ["127.0.0.1","localhost"]
  check (maybe False (`elem` allowed) host) 403 "Loopback host required"
  check (originHeader==Nothing || originHeader==(("http://" <>) <$> host)) 403 "Same-origin request required"
- when write (check (lookup "X-Sapiens-Local" headers==Just "1" && fmap (B.takeWhile (/=59)) (lookup hContentType headers)==Just "application/json") 403 "Local JSON request required")
+ when write (check (localIntent headers && jsonContent headers) 403 "Local JSON request required")
 
 application :: Service -> Bridge -> Maybe Registry -> Maybe O.Onboarding -> Int -> Application
 application service bridge registry onboarding port req respond
