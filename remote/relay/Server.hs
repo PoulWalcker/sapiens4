@@ -28,7 +28,6 @@ import Network.URI hiding (query)
 import Network.Wai
 import Network.Wai.Handler.WebSockets
 import qualified Network.WebSockets as WS
-import System.Timeout
 
 
 data Relay = Relay
@@ -77,7 +76,7 @@ relayApplication relay req respond = do
       let method = TE.decodeUtf8 (requestMethod req)
       body <- if method == "POST" then do
        require (fmap (B.takeWhile (/=59)) (lookup hContentType (requestHeaders req)) == Just "application/json") 413 "Invalid body size or content type"
-       bodyObject (if target == "/beta/api/rooms" then 4096 else maxFrame) req
+       bodyObject (relayClock relay) (if target == "/beta/api/rooms" then 4096 else maxFrame) req
        else pure empty
       if target == "/beta/api/rooms" && method == "POST" then do
        require (relayBeta relay) 404 "Beta access is unavailable. Use your own relay."
@@ -130,7 +129,7 @@ socketApp relay pending = do
    WS.sendClose connection (""::Text) `catch` \(_::SomeException) -> pure ()
    modifyMVar_ (relayCount relay) (pure . subtract 1)) $ \conn ->
    (do
-    auth <- timeout 10000000 (readFrame conn) >>= maybe (failure 401 "Invalid mailbox authentication") pure
+    auth <- Clock.within (relayClock relay) (Clock.seconds 10) (readFrame conn) >>= maybe (failure 401 "Invalid mailbox authentication") pure
     let room = at auth "room"; bearer = at auth "token"; key = (room,hashText bearer)
         path = ["api","rooms",room,"messages"]
     require (at auth "type" == "auth" && T.length room >=32 && T.length room <=64 && T.all (\c->isAscii c && (isAlphaNum c || c `elem` ("_-"::String))) room && T.length bearer>=32 && T.length bearer<=256 && T.all (\c->ord c>=33 && ord c<=126) bearer) 401 "Invalid mailbox authentication"

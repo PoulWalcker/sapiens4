@@ -257,7 +257,7 @@ dispatch transport s (Route method target) body = locked s $ do
   ("GET",["api","providers"]) -> json 200 (Provider.providersView (repositoryRoot s))
   ("GET",["api","health"]) -> json 200 (pure (obj [("status",str "ok"),("provider",str "codex")]))
   ("GET",["api","state"]) -> json 200 (snapshotUnlocked s)
-  ("GET",["api","computer"]) -> json 200 (Computer.computerStatus (repositoryRoot s))
+  ("GET",["api","computer"]) -> json 200 (Computer.computerStatus (serviceClock s) (repositoryRoot s))
   ("GET",["api","corpora"]) -> json 200 (corporaIdentity s)
   ("GET",["api","corpora","operations",operation]) -> json 200 $ do identity<-corporaIdentity s; pure (obj [("applied",Bool (has (toJSON (corporaOperations cfg)) operation)),("corpora",identity)])
   ("PUT",["api","corpora","lifecycle"]) -> json 200 (Mgt.lifecycle s d)

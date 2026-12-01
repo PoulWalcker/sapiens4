@@ -316,7 +316,7 @@ sender telemetry = (forever $ do
   lookupEpoch <- readTVarIO (consentEpoch telemetry)
   cached <- readTVarIO (nativeDevice telemetry)
   when (cached==Unchecked) $ do
-   identity <- readNativeDevice
+   identity <- readNativeDevice (pulse telemetry)
    atomically $ permitted telemetry lookupEpoch >>= \active -> when active (writeTVar (nativeDevice telemetry) (Checked identity))
   (epoch,batch) <- nextBatch telemetry
   installation <- installationFor telemetry epoch

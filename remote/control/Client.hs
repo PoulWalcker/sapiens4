@@ -69,7 +69,7 @@ exchange c payload duration = withMVar (clientGuard c) $ \_ -> do
   socket <- transport $ modifyMVar (clientSocket c) $ \existing -> case existing of
    Connected _ socket -> pure (existing,socket)
    Disconnected -> do
-    socket <- openSocket config
+    socket <- openSocket (cryptoClock (clientCrypto c)) config
     pure (Connected connection socket,socket)
   nowRevoked <- readIORef (clientRevoked c)
   when nowRevoked (closeClient c >> failure 410 "Remote connection was revoked")

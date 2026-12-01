@@ -29,7 +29,7 @@ import System.FilePath
 import System.Info
 import System.IO
 import System.Process hiding (runProcess)
-import System.Timeout
+import qualified Clock
 import Text.Regex.TDFA ((=~))
 #ifndef mingw32_HOST_OS
 import System.Posix.Signals
@@ -92,7 +92,7 @@ providerFor :: Service -> ModelSelection -> IO (Provider,FilePath)
 providerFor s config = do
  configured <- readProviders (repositoryRoot s)
  provider <- findProvider configured (selectionProvider config)
- binary <- providerBinary provider >>= maybe (failure 503 (providerLabel provider <> " CLI was not found on this host.")) pure
+ binary <- providerBinary (serviceClock s) provider >>= maybe (failure 503 (providerLabel provider <> " CLI was not found on this host.")) pure
  pure (provider,binary)
 
 providersView :: FilePath -> IO Value
@@ -120,8 +120,8 @@ validateModelSettingsDraft s draft = do
   model <- maybe (failure 400 "The selected model is not in the current provider catalog.") pure listed
   require (T.null (selectionEffort choice) || selectionEffort choice `elem` modelEfforts model) 400 "The selected effort is not supported by this model."
 
-providerBinary :: Provider -> IO (Maybe FilePath)
-providerBinary provider = do
+providerBinary :: Clock.Clock -> Provider -> IO (Maybe FilePath)
+providerBinary clock provider = do
  override <- lookupEnv ("SAPIENS_" ++ map toUpper (T.unpack (providerName (providerId provider))) ++ "_BINARY")
  case override of
   Just p | not (null p) -> findExecutable p
@@ -134,7 +134,8 @@ providerBinary provider = do
    existing <- filterM doesFileExist (nub (maybeToList path ++ listed))
    runnable <- filterM (fmap executable . getPermissions) existing
    versions <- forM runnable $ \p -> do
-    result <- try (timeout 10000000 (readProcessWithExitCode p ["--version"] "")) :: IO (Either SomeException (Maybe (ExitCode,String,String)))
+    result <- try (Clock.within clock (Clock.seconds 10) (readProcessWithExitCode p ["--version"] ""))
+     :: IO (Either SomeException (Maybe (ExitCode,String,String)))
     case result of
      Left errorValue | Just (_ :: SomeAsyncException) <- fromException errorValue -> throwIO errorValue
      Left errorValue | Just (_ :: AsyncCancelled) <- fromException errorValue -> throwIO errorValue
@@ -221,11 +222,11 @@ killTree ph = do
   pure ()
 invoke :: Service -> Run -> Text -> IO Text
 invoke s run input = do
- foreground <- Computer.captureForeground (repositoryRoot s) (workspaceRoot s (agentIdText (runOwner run)))
+ foreground <- Computer.captureForeground (serviceClock s) (repositoryRoot s) (workspaceRoot s (agentIdText (runOwner run)))
  invokeModel s run input `finally` do
   lease <- locked s (readIORef (serviceLease s))
   when (lease==Just (runOwner run,runId run)) $ do
-   warning <- Computer.restoreForeground (repositoryRoot s) foreground
+   warning <- Computer.restoreForeground (serviceClock s) (repositoryRoot s) foreground
    forM_ warning $ \message -> modifyIORef' (runActivity run) (put "warning" (str message))
    locked s $ do
     current <- readIORef (serviceLease s)

@@ -265,7 +265,7 @@ httpApplication service bridge registry onboarding port req respond = respond =<
      target = requestTarget req
      write = method `elem` ["POST","PUT"]
  validated (localRequest port write (requestHeaders req))
- body <- if write then Just <$> bodyObject (if "/attachments" `T.isSuffixOf` path then 15000000 else 2000000) req else pure Nothing
+ body <- if write then Just <$> bodyObject (serviceClock service) (if "/attachments" `T.isSuffixOf` path then 15000000 else 2000000) req else pure Nothing
  let data_ = maybe empty id body
  if "/api/host" `T.isPrefixOf` path && maybe False (const True) registry then do
   r <- maybe (failure 404 "Host registry unavailable") pure registry

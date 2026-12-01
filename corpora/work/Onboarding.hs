@@ -78,7 +78,7 @@ onboardingView :: Onboarding -> IO Value
 onboardingView onboarding@(Onboarding root clock _) = do
  configured <- readProviders root
  let providers = providersList configured
- let probe provider = trackedCheck onboarding (cliStatus clock (P.providerBinary provider) getEnvironment (providerStatus provider))
+ let probe provider = trackedCheck onboarding (cliStatus clock (P.providerBinary clock provider) getEnvironment (providerStatus provider))
      entry provider status = obj
       [ ("id",str (providerName (providerId provider))),("name",str (providerLabel provider)),("status",str status)
       , ("login",str (providerLogin provider)) ]
@@ -87,11 +87,11 @@ onboardingView onboarding@(Onboarding root clock _) = do
   ++ [obj [("id",str key),("name",str name),("status",str "coming_soon")] | (key,name) <- M.toList (providersUpcoming configured)]))])
 
 computerView :: Onboarding -> IO Value
-computerView (Onboarding root _ _) = do
+computerView (Onboarding root clock _) = do
  binary <- C.blindlyBinary root
  built <- doesFileExist binary
  computer <- if not built then pure "missing" else if os/="darwin" then pure "not_required" else do
-  result <- (Just <$> C.invoke binary ["focused","--pid","2147483647"] 3) `catches`
+  result <- (Just <$> C.invoke clock binary ["focused","--pid","2147483647"] 3) `catches`
    [Handler (\(_::IOException) -> pure Nothing),Handler (\(_::APIError) -> pure Nothing)]
   pure $ case result of
    Just (ExitFailure 77,out,_) -> case at (parseJSONText (T.pack out)) "code" of
@@ -102,14 +102,14 @@ computerView (Onboarding root _ _) = do
  pure (obj [("computer_permission",str computer),("computer_available",Bool built)])
 
 computerAction :: Onboarding -> Value -> IO Value
-computerAction onboarding@(Onboarding root _ _) value = do
+computerAction onboarding@(Onboarding root clock _) value = do
  case at value "action" of
   "permission" -> do
    require (os=="darwin") 400 "Accessibility approval is only required on macOS."
    binary <- C.blindlyBinary root
    exists <- doesFileExist binary
    require exists 503 "Computer helper is missing. Reinstall Sapiens to repair it."
-   (code,_,_) <- C.invoke binary ["request-permission"] 10
+   (code,_,_) <- C.invoke clock binary ["request-permission"] 10
    require (code==ExitSuccess) 503 "Could not request Accessibility access. Open System Settings > Privacy & Security > Accessibility, then try again."
   "refresh" -> pure ()
   _ -> failure 400 "Unknown computer action"

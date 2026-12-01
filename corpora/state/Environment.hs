@@ -17,7 +17,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode(..))
 import System.Info (os)
 import System.Process
-import System.Timeout (timeout)
+import qualified Clock
 import TelemetryModel
 
 nativeOS :: ClientOS
@@ -62,15 +62,15 @@ deriveDevice source input = do
           hex byte = let value=showHex byte "" in if length value==1 then '0':value else value
       in Just (DeviceIdentity source (T.pack (concatMap hex (B.unpack digest))))
 
-nativeLookupTimeoutMicros :: Int
-nativeLookupTimeoutMicros = 2 * 1000000
+nativeLookupTimeout :: Clock.Duration
+nativeLookupTimeout = Clock.seconds 2
 
 powershellModulePath :: String
 powershellModulePath = "PSModulePath"
 
-readNativeDevice :: IO (Maybe DeviceIdentity)
-readNativeDevice = do
- result <- timeout nativeLookupTimeoutMicros (lookupDevice `catch` \(_::IOException) -> pure Nothing)
+readNativeDevice :: Clock.Clock -> IO (Maybe DeviceIdentity)
+readNativeDevice clock = do
+ result <- Clock.within clock nativeLookupTimeout (lookupDevice `catch` \(_::IOException) -> pure Nothing)
  pure (result >>= id)
  where
  command binary arguments = do

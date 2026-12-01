@@ -231,7 +231,7 @@ environmentKey :: Text
 environmentKey = "local/environment"
 ensureEnvironment :: Service -> IO ()
 ensureEnvironment s = do
- machineKey <- fmap deviceKey <$> readNativeDevice
+ machineKey <- fmap deviceKey <$> readNativeDevice (serviceClock s)
  stored <- loadValue s environmentKey Nothing
  unless (maybe True (sameDevice machineKey) stored) $
   saveValue s environmentKey (Nothing :: Maybe EnvironmentRecord)

@@ -21,7 +21,7 @@ import System.FilePath
 import System.Info
 import System.IO
 import System.Process
-import System.Timeout
+import qualified Clock
 
 control :: FilePath -> Value -> IO (Int,Value)
 control path payload = do
@@ -35,21 +35,24 @@ control path payload = do
  pure (statusCode (H.responseStatus result),value)
 blindlyBinary :: FilePath -> IO FilePath
 blindlyBinary root = fromMaybe (root</>if os=="mingw32" then "submodules/blindly4/.build/windows/blindly4.exe" else "submodules/blindly4/.build/release/blindly4") <$> lookupEnv "SAPIENS_BLINDLY_BINARY"
-computerStatus :: FilePath -> IO Value
-computerStatus root = do
+computerStatus :: Clock.Clock -> FilePath -> IO Value
+computerStatus clock root = do
  require (os=="linux") 400 "Computer diagnostics are available on Linux"
  session <- fromMaybe "" <$> lookupEnv "XDG_SESSION_TYPE"
  binary <- blindlyBinary root
  built <- doesFileExist binary
  let base=obj [("backend",str "native"),("session",str (T.pack session)),("built",Bool built)]
  if not built then pure (put "error" (str "Computer backend is not built") base) else do
-  result <- try (invoke binary ["request-permission"] 5)
+  result <- try (invoke clock binary ["request-permission"] 5)
   pure $ case result of
    Right (ExitSuccess,out,_) | Object _ <- parseJSONText (T.pack out) -> merge (parseJSONText (T.pack out)) base
    Right (_,out,err) -> put "error" (str (T.take 500 (T.pack (out<>err)))) base
    Left (err::SomeException) -> put "error" (str (T.take 500 (T.pack (displayException err)))) base
-invoke :: FilePath -> [String] -> Int -> IO (ExitCode,String,String)
-invoke binary args duration = timeout (duration*1000000) (readCreateProcessWithExitCode (proc binary args) {use_process_jobs=True,detach_console=os=="mingw32"} "") >>= maybe (failure 504 "Computer operation timed out") pure
+invoke :: Clock.Clock -> FilePath -> [String] -> Int -> IO (ExitCode,String,String)
+invoke clock binary args duration =
+ Clock.within clock (Clock.seconds (toInteger duration)) (readCreateProcessWithExitCode process "")
+  >>= maybe (failure 504 "Computer operation timed out") pure
+ where process = (proc binary args) {use_process_jobs=True,detach_console=os=="mingw32"}
 compact :: Value -> Value
 compact = obj . filter (\(k,v) -> k `elem` ["path","pid","role","subrole","title","description","value","identifier","enabled","focused","selected","actions"] && v `notElem` [Null,str "",arr []]) . pairs
 flatten :: Text -> Value -> [Value]
@@ -70,8 +73,8 @@ optionValue :: String -> [String] -> Maybe String
 optionValue key args = case dropWhile (/=key) args of _:value:_ -> Just value; _ -> Nothing
 integerOption :: String -> Int -> [String] -> IO Int
 integerOption key def args = case reads (option key (show def) args) of [(n,"")] -> pure n; _ -> failure 400 (T.pack ("Invalid "<>key))
-readComputer :: FilePath -> [String] -> Int -> IO Value
-readComputer binary supplied maximumSize = do
+readComputer :: Clock.Clock -> FilePath -> [String] -> Int -> IO Value
+readComputer clock binary supplied maximumSize = do
  let args=concatMap (\arg -> case break (=='=') arg of (key,'=':value) | take 2 key=="--" -> [key,value]; _->[arg]) supplied
      validate []=pure ()
      validate (key:_:rest) | key `elem` ["--pid","--path","--depth","--snapshot","--offset"]=validate rest
@@ -99,7 +102,7 @@ readComputer binary supplied maximumSize = do
    require (depth>=1 && depth<=30 && offset==0) 400 "Depth must be 1–30; paginate using --snapshot"
    let totalDepth=(if T.null path then 0 else length (T.splitOn "." path))+depth
    require (totalDepth<=64) 400 "Total depth exceeds 64"
-   (code,out,err) <- invoke binary ["tree","--pid",show pid,"--depth",show totalDepth,"--max-nodes","5000"] 30
+   (code,out,err) <- invoke clock binary ["tree","--pid",show pid,"--depth",show totalDepth,"--max-nodes","5000"] 30
    let diagnostic = case get (parseJSONText (T.pack out)) "error" of
         String message | not (T.null message) -> message
         _ -> T.strip (T.pack (if null err then out else err))
@@ -145,13 +148,13 @@ computerMain root args = do
   require (code>=200 && code<300) code (at result "error")
  writeFile ".computer-used" ""
  binary <- blindlyBinary root
- case args of
+ bracket Clock.start Clock.stop $ \clock -> case args of
   "blindly":rest -> do
-   (code,out,err) <- invoke binary rest 30
+   (code,out,err) <- invoke clock binary rest 30
    putStrLn (T.unpack (bounded (T.pack out) 48000))
    unless (null err) (hPutStrLn stderr (take 2000 err))
    pure code
-  "read":rest -> readComputer binary rest 48000 >>= BL.putStrLn . encode >> pure ExitSuccess
+  "read":rest -> readComputer clock binary rest 48000 >>= BL.putStrLn . encode >> pure ExitSuccess
   ["launch",name] -> do
    if os `elem` ["mingw32","linux"] then do
     applicationPath <- findExecutable name >>= maybe (failure 400 "Use an executable path or name available on PATH") pure
@@ -162,19 +165,19 @@ computerMain root args = do
     BL.putStrLn (encode (obj [("launched",Bool True),("app",str (T.pack name)),("pid",maybe Null (num . fromIntegral) pid),("error",Null)]))
     pure ExitSuccess
    else do
-    (code,_,err) <- invoke "/usr/bin/open" ["-a",name] 15
+    (code,_,err) <- invoke clock "/usr/bin/open" ["-a",name] 15
     BL.putStrLn (encode (obj [("launched",Bool (code==ExitSuccess)),("app",str (T.pack name)),("error",if null err then Null else str (T.strip (T.pack err)))]))
     pure code
   _ -> failure 400 "Usage: sapiens4 computer launch Application"
 
 data Foreground = Foreground FilePath (Maybe UTCTime) (Maybe Text)
-captureForeground :: FilePath -> FilePath -> IO Foreground
-captureForeground root workdir = do
+captureForeground :: Clock.Clock -> FilePath -> FilePath -> IO Foreground
+captureForeground clock root workdir = do
  let marker=workdir</>".computer-used"
  before <- try (getModificationTime marker)
  managed <- doesFileExist (workdir</>"host-control.json")
  captured <- try $ if not managed then pure Nothing else if os=="darwin" then do
-   (code,out,_) <- invoke "osascript" ["-l","JavaScript","-e","ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js"] 5
+   (code,out,_) <- invoke clock "osascript" ["-l","JavaScript","-e","ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js"] 5
    let bundle=T.strip (T.pack out)
    pure (if code==ExitSuccess && bundle `elem` ["com.sapiens4.desktop","com.openai.codex","com.google.Chrome","com.apple.Safari","com.microsoft.edgemac","org.mozilla.firefox"] then Just bundle else Nothing)
   else if os `elem` ["mingw32","linux"] then do
@@ -183,17 +186,17 @@ captureForeground root workdir = do
     Nothing -> pure Nothing
     Just desktopPid -> do
      binary <- blindlyBinary root
-     (_,out,_) <- invoke binary ["apps"] 5
+     (_,out,_) <- invoke clock binary ["apps"] 5
      pure (listToMaybe [T.pack desktopPid | app<-items (parseJSONText (T.pack out)) "apps",boolean (get app "frontmost"), show (int (get app "pid"))==desktopPid])
   else pure Nothing
  pure (Foreground marker (either (const Nothing) Just (before::Either IOException UTCTime)) (either (const Nothing) id (captured::Either SomeException (Maybe Text))))
-restoreForeground :: FilePath -> Foreground -> IO (Maybe Text)
-restoreForeground root (Foreground marker before target) = (do
+restoreForeground :: Clock.Clock -> FilePath -> Foreground -> IO (Maybe Text)
+restoreForeground clock root (Foreground marker before target) = (do
  exists <- doesFileExist marker
  after <- if exists then Just <$> getModificationTime marker else pure Nothing
  if after==before || after==Nothing then pure Nothing else case target of
   Nothing -> pure Nothing
   Just value -> do
    binary <- if os `elem` ["mingw32","linux"] then blindlyBinary root else pure "/usr/bin/open"
-   (code,_,_) <- invoke binary (if os `elem` ["mingw32","linux"] then ["activate","--pid",T.unpack value] else ["-b",T.unpack value]) 5
+   (code,_,_) <- invoke clock binary (if os `elem` ["mingw32","linux"] then ["activate","--pid",T.unpack value] else ["-b",T.unpack value]) 5
    pure (if code==ExitSuccess then Nothing else Just "Could not bring CORPORA back to the foreground.")) `catch` \(_::SomeException) -> pure (Just "Could not bring CORPORA back to the foreground.")

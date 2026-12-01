@@ -75,7 +75,7 @@ hostKeys :: Bridge -> IO HostKeys
 hostKeys b = modifyMVar (bridgeKeyring b) $ \cached -> case cached of
  Just ready -> pure (cached,ready)
  Nothing -> do
-  machine <- fmap deviceKey <$> readNativeDevice
+  machine <- fmap deviceKey <$> readNativeDevice (serviceClock (bridgeService b))
   saved <- loadValue (bridgeService b) hostKeysKey Null
   pairing <- loadValue (bridgeService b) "local/device" Null
   chosen <- case planHostKeys machine (readHostKeys saved) (readHostKeys pairing) of
@@ -285,7 +285,7 @@ runBridge b = loop 1
   config <- readMVar (bridgeConfig b)
   if config==Null then threadDelay 500000 >> loop 1 else do
    bracket_ (writeIORef (bridgeAwaitingBrowser b) True) (writeIORef (bridgeAwaitingBrowser b) False) (awaitBrowser (bridgeCrypto b))
-   result <- try $ bracket (openSocket config) closeSocket $ \client -> do
+   result <- try $ bracket (openSocket (cryptoClock (bridgeCrypto b)) config) closeSocket $ \client -> do
     writeIORef (bridgeError b) ""
     seconds >>= writeIORef (bridgeContact b) . toJSON
     let receive = do

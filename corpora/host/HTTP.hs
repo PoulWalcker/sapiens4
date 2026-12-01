@@ -10,7 +10,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Text (Text)
 import Network.HTTP.Types
 import Network.Wai
-import System.Timeout
+import qualified Clock
 
 headers :: Text -> ResponseHeaders
 headers mime = [(hContentType,TE.encodeUtf8 (mime<>"; charset=utf-8")),(hCacheControl,"no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer")]
@@ -22,14 +22,14 @@ respondError :: IO Response -> IO Response
 respondError action = action `catches`
  [Handler (\(APIError n msg) -> pure (jsonResponse n (obj [("error",str msg)]))),
   Handler (\(e::IOException) -> pure (jsonResponse 500 (obj [("error",str (T.pack (displayException e)))])))]
-bodyObject :: Int -> Request -> IO Value
-bodyObject maximumSize req = do
+bodyObject :: Clock.Clock -> Int -> Request -> IO Value
+bodyObject clock maximumSize req = do
  validated (validateContentLength maximumSize (lookup hContentLength (requestHeaders req)))
  let consume total chunks = do
       chunk <- getRequestBodyChunk req
       require (total+B.length chunk <= maximumSize) 413 "Request body is empty or too large"
       if B.null chunk then pure (B.concat (reverse chunks)) else consume (total+B.length chunk) (chunk:chunks)
- raw <- timeout 10000000 (consume 0 []) >>= maybe (failure 408 "Request body timed out") pure
+ raw <- Clock.within clock (Clock.seconds 10) (consume 0 []) >>= maybe (failure 408 "Request body timed out") pure
  validated (decodeBody raw)
 
 validateContentLength :: Int -> Maybe B.ByteString -> Validation ()

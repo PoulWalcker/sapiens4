@@ -19,7 +19,7 @@ import Network.HTTP.Client.TLS
 import Network.HTTP.Types.Status
 import qualified Network.WebSockets as WS
 import qualified Wuss
-import System.Timeout
+import qualified Clock
 
 request :: Text -> Text -> Text -> Text -> Maybe Value -> IO Value
 request relay path bearer method body = do
@@ -38,10 +38,12 @@ request relay path bearer method body = do
   raw <- collect 0 []
   case eitherDecodeStrict raw of Right v@(Object _) -> pure v; _ -> failure 400 "Invalid relay response"
 
-data SocketClient = SocketClient { socketConnection :: WS.Connection, socketReader :: Async (), socketMessages :: TBQueue Value, socketResults :: TQueue Value, socketEnded :: TMVar SomeException, socketSerial :: IORef Int, socketGuard :: MVar () }
+data SocketClient = SocketClient
+ { socketConnection :: WS.Connection, socketReader :: Async (), socketMessages :: TBQueue Value, socketResults :: TQueue Value
+ , socketEnded :: TMVar SomeException, socketSerial :: IORef Int, socketGuard :: MVar (), socketClock :: Clock.Clock }
 
-openSocket :: Value -> IO SocketClient
-openSocket config = do
+openSocket :: Clock.Clock -> Value -> IO SocketClient
+openSocket clock config = do
  relay <- parseRelayOrigin (get config "relay")
  let secure = relaySecure relay
      port = relayPort relay
@@ -72,9 +74,9 @@ openSocket config = do
      connect = if secure then Wuss.runSecureClientWith host (fromIntegral port) "/api/socket" options headers application
                          else WS.runClientWith host port "/api/socket" options headers application
  worker <- async (connect `catch` \(e::SomeException) -> void (tryPutMVar ready (Left e)) >> atomically (void (tryPutTMVar ended e)))
- result <- timeout 6000000 (takeMVar ready)
+ result <- Clock.within clock (Clock.seconds 6) (takeMVar ready)
  case result of
-  Just (Right conn) -> pure (SocketClient conn worker messages results ended serial guard)
+  Just (Right conn) -> pure (SocketClient conn worker messages results ended serial guard clock)
   Just (Left e) -> cancel worker >> throwIO e
   Nothing -> cancel worker >> failure 503 "Mailbox connection timed out"
 readFrame :: WS.Connection -> IO Value
@@ -84,7 +86,8 @@ readFrame conn = do
  case eitherDecode raw of Right v@(Object _) -> pure v; _ -> failure 400 "Invalid relay socket response"
 closeSocket :: SocketClient -> IO ()
 closeSocket client = do
- void (timeout 1000000 (WS.sendClose (socketConnection client) (""::Text))) `catch` \(_::SomeException) -> pure ()
+ void (Clock.within (socketClock client) (Clock.seconds 1) (WS.sendClose (socketConnection client) (""::Text)))
+  `catch` \(problem::SomeException) -> forM_ (fromException problem :: Maybe SomeAsyncException) throwIO
  cancel (socketReader client)
 data SocketCommand = SendFrame Value | AckMessage Value
 socketCall :: SocketClient -> SocketCommand -> IO Value
@@ -92,7 +95,7 @@ socketCall client command = withMVar (socketGuard client) $ \_ -> do
  n <- atomicModifyIORef' (socketSerial client) (\i -> (i+1,i+1))
  let ident = T.pack (show n)
  WS.sendTextData (socketConnection client) (encode (socketCommand ident command))
- result <- timeout 10000000 (atomically ((readTQueue (socketResults client)) `orElse` (readTMVar (socketEnded client) >>= throwSTM)))
+ result <- Clock.within (socketClock client) (Clock.seconds 10) (atomically (readTQueue (socketResults client) `orElse` socketEnd client))
  case result of
   Nothing -> failure 503 "Relay did not confirm delivery"
   Just value -> validated (socketResult ident value)
@@ -110,4 +113,7 @@ socketResult identity value =
  Types.check (T.null (at value "error")) 400 (at value "error") *> Right (get value "result")
 
 socketReceive :: SocketClient -> IO (Maybe Value)
-socketReceive client = timeout 500000 (atomically (readTBQueue (socketMessages client) `orElse` (readTMVar (socketEnded client) >>= throwSTM)))
+socketReceive client = Clock.within (socketClock client) (Clock.milliseconds 500) (atomically (readTBQueue (socketMessages client) `orElse` socketEnd client))
+
+socketEnd :: SocketClient -> STM a
+socketEnd client = readTMVar (socketEnded client) >>= throwSTM
