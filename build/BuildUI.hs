@@ -25,7 +25,7 @@ buildUI root = do
      output=root</>".build/web"
      stamp=output</>"source.sha256"
  source <- filter ((`elem` [".purs",".js"]).takeExtension) <$> filesUnder (root</>"app")
- let inputs = sort source ++ [work</>"spago.yaml",work</>"spago.lock",libs</>"package.json",root</>"build/BuildUI.hs",root</>"build/vendor.cjs"]
+ let inputs = sort source ++ [work</>"spago.yaml",work</>"spago.lock",libs</>"package.json",root</>"build/BuildUI.hs"]
  raw <- B.concat <$> mapM (\p -> (TE.encodeUtf8 (T.pack (makeRelative root p)) <>) <$> B.readFile p) inputs
  let fingerprint=hash raw
  saved <- doesFileExist stamp >>= \exists -> if exists then readText stamp else pure ""
@@ -50,7 +50,12 @@ buildUI root = do
    setEnv "PATH" (bin++[searchPathSeparator]++current)
    runtime <- lookupEnv "GHCRTS"
    setEnv "GHCRTS" (maybe "" (<> " ") runtime <> "-N1")
-  tool "node" [root</>"build/vendor.cjs"]
+  let vendor=libs</>".cache/remote-vendor.entry.js"
+  createDirectoryIfMissing True (takeDirectory vendor)
+  writeFile vendor "export {default as nacl} from 'tweetnacl'; export {default as jsQR} from 'jsqr'; export {default as QRCode} from 'qrcode';\n"
+  tool "esbuild" [vendor,"--bundle","--platform=browser","--format=iife","--global-name=RemoteVendor","--minify",
+    "--legal-comments=eof","--outfile="<>output</>"remote-vendor.js"]
+  removeFile vendor
   withCurrentDirectory work $ do
    tool "spago" ["install","--quiet"]
    sourceJSON <- readTool "spago" ["sources","--json","--quiet"]
