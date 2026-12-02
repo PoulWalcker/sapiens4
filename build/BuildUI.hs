@@ -29,7 +29,7 @@ buildUI root = do
  raw <- B.concat <$> mapM (\p -> (TE.encodeUtf8 (T.pack (makeRelative root p)) <>) <$> B.readFile p) inputs
  let fingerprint=hash raw
  saved <- doesFileExist stamp >>= \exists -> if exists then readText stamp else pure ""
- let bundles = ["app.js","sw.js","guest.js","remote-vendor.js","remote-crypto.js","voice-worklet.js","theme.js","setup.js","preferences.js"]
+ let bundles = ["app.js","sw.js","guest.js","remote-vendor.js","remote-crypto.js","voice-worklet.js","theme.js","setup.js","preferences.js","host-crypto.js"]
  present <- and <$> mapM (doesFileExist . (output</>)) bundles
  unless (saved==fingerprint && present) $ do
   version <- readProcess "node" ["--version"] ""
@@ -60,7 +60,8 @@ buildUI root = do
   let bundles =
         [ ("Sapiens.Main","app.js"), ("Sapiens.ServiceWorker","sw.js"), ("Sapiens.Guest","guest.js")
         , ("Sapiens.BrowserCrypto","remote-crypto.js"), ("Sapiens.VoiceWorklet","voice-worklet.js")
-        , ("Sapiens.Theme","theme.js"), ("Sapiens.Setup","setup.js"), ("Sapiens.ClientPreferences","preferences.js") ]
+        , ("Sapiens.Theme","theme.js"), ("Sapiens.Setup","setup.js"), ("Sapiens.ClientPreferences","preferences.js")
+        , ("Sapiens.HostCrypto","host-crypto.js") ]
   forM_ bundles $ \(modName,filename) -> do
    let entry=output</>filename<>".entry.js"
    writeFile entry ("import {main} from \"./modules/"<>modName<>"/index.js\";main();\n")

@@ -28,7 +28,7 @@ done
 install -m 755 "$build/domain/sapiens-domain" "$payload/.build/domain/"
 strip "$payload/.build/domain/sapiens-domain"
 install -m 755 "$driver/blindly4" "$payload/submodules/blindly4/.build/release/"
-for asset in app.js guest.js sw.js remote-vendor.js; do install -m 644 "$root/.build/web/$asset" "$payload/.build/web/"; done
+for asset in app.js guest.js sw.js remote-vendor.js host-crypto.js; do install -m 644 "$root/.build/web/$asset" "$payload/.build/web/"; done
 cp -R "$root/app" "$root/license" "$payload/"
 cp -R "$root/corpora/prompts" "$root/corpora/providers.json" "$root/corpora/endpoints.json" "$payload/corpora/"
 cp -R "$root/submodules/blindly4/license" "$payload/submodules/blindly4/"
