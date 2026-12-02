@@ -5,7 +5,8 @@ import Control.Alt ((<|>))
 import Data.Array as A
 import Control.Monad.Except (runExcept)
 import Data.Either (Either(..), hush)
-import Foreign (readString, unsafeToForeign)
+import Foreign (Foreign, readString, unsafeToForeign)
+import Foreign.Index (readProp)
 import Data.Int as I
 import Data.Number (abs)
 import Data.String as S
@@ -23,7 +24,7 @@ import Data.Traversable (traverse)
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
-import Web.Event.Event (Event, EventType)
+import Web.Event.Event (Event, EventType(..))
 import Web.Event.EventTarget (EventTarget, addEventListener, eventListener, removeEventListener)
 import Web.Socket.Event.CloseEvent as CloseEvent
 import Web.Socket.Event.EventTypes as SocketEvent
@@ -32,6 +33,7 @@ import Web.Socket.ReadyState (ReadyState)
 import Web.Socket.WebSocket (WebSocket)
 import Web.Socket.WebSocket as WebSocket
 import Foreign.Object (Object)
+import Foreign.Object as Object
 import Web.DOM.Document as Document
 import Web.DOM.Element (Element)
 import Web.DOM.Element as Element
@@ -42,6 +44,7 @@ import Web.DOM.NodeList as NodeList
 import Web.DOM.NonElementParentNode as NonElementParentNode
 import Web.DOM.ParentNode (QuerySelector(..))
 import Web.DOM.ParentNode as ParentNode
+import Web.HTML.Event.ErrorEvent as ErrorEvent
 import Web.HTML.HTMLDialogElement as HTMLDialogElement
 import Web.HTML.HTMLDocument (HTMLDocument)
 import Web.HTML.HTMLElement as HTMLElement
@@ -57,7 +60,12 @@ import Web.HTML.HTMLDocument as HTMLDocument
 import Web.HTML.Location as Location
 import Web.HTML.Window as Window
 import Web.Storage.Storage (Storage)
+import Web.Storage.Event.StorageEvent as StorageEvent
 import Web.Storage.Storage as Storage
+import Web.UIEvent.InputEvent as InputEvent
+import Web.UIEvent.KeyboardEvent as KeyboardEvent
+import Web.UIEvent.MouseEvent as MouseEvent
+import Web.UIEvent.UIEvent as UIEvent
 
 newtype Selector = Selector String
 newtype Attribute = Attribute String
@@ -77,11 +85,21 @@ foreign import environment :: Effect Json
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
 foreign import domException :: Error -> Boolean
+foreign import data MediaQueryList :: Type
+foreign import data Viewport :: Type
+foreign import composedPath :: Event -> Effect (Array EventTarget)
+foreign import reason :: Event -> Foreign
+foreign import matchMedia :: String -> Effect MediaQueryList
+foreign import mediaMatches :: MediaQueryList -> Effect Boolean
+foreign import mediaTarget :: MediaQueryList -> EventTarget
+foreign import visualViewport :: Effect (Nullable Viewport)
+foreign import viewportTarget :: Viewport -> EventTarget
+foreign import viewportHeight :: Viewport -> Effect Number
+foreign import viewportScale :: Viewport -> Effect Number
 foreign import dataset :: Element -> Effect (Object String)
 foreign import computedStyle :: Element -> String -> Effect String
 foreign import setInlineStyle :: Element -> String -> String -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
-foreign import eventData :: Event -> Effect Json
 foreign import nativeMessage :: Json -> Effect Unit
 foreign import clipboard :: String -> Effect (Promise Unit)
 type FileSelection =
@@ -116,15 +134,10 @@ foreign import timestamp :: Number -> String
 
 foreign import callbackResult :: String -> (Json -> Effect Json) -> Effect Unit
 
-foreign import subscribeEvent :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
-
-foreign import subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
 
 foreign import data File :: Type
 foreign import data Image :: Type
 foreign import sameSocket :: Socket -> Socket -> Boolean
-foreign import listen :: Selector -> String -> (Event -> Effect Unit) -> Effect Unit
-foreign import detail :: Event -> Int
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
 foreign import topFrame :: Effect Boolean
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
@@ -205,7 +218,6 @@ cameraStart selector = fromAff do
 
 foreign import data Registration :: Type
 foreign import data Worker :: Type
-foreign import subscribeRaw :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
 foreign import promptInstall :: Event -> Effect (Promise Unit)
 foreign import registration :: Effect (Promise (Nullable Registration))
 foreign import registrationUpdate :: Registration -> Effect (Promise Unit)
@@ -227,6 +239,56 @@ listenTo name action target = do
   listener <- eventListener action
   addEventListener name listener false target
   pure $ removeEventListener name listener false target
+
+eventTarget :: EventSource -> Effect (Maybe EventTarget)
+eventTarget (EventSource name) = case name of
+  "document" -> Just <<< HTMLDocument.toEventTarget <$> page
+  "viewport" -> map viewportTarget <<< toMaybe <$> visualViewport
+  _ -> Just <<< Window.toEventTarget <$> window
+
+subscribeEvent :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
+subscribeEvent source name emit = eventTarget source >>= maybe (pure $ pure unit) (listenTo (EventType name) emit)
+
+subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
+subscribeMedia condition emit = matchMedia condition >>= listenTo (EventType "change") (const emit) <<< mediaTarget
+
+listen :: Selector -> String -> (Event -> Effect Unit) -> Effect Unit
+listen (Selector selector) name action = withElement selector $ void <<< listenTo (EventType name) action <<< Element.toEventTarget
+
+detail :: Event -> Int
+detail = maybe 0 UIEvent.detail <<< UIEvent.fromEvent
+
+failureMessage :: Event -> String
+failureMessage event = case maybe "" ErrorEvent.message $ ErrorEvent.fromEvent event of
+  "" -> fromMaybe "" $ hush $ runExcept $ readProp "message" (reason event) >>= readString
+  message -> message
+
+eventData :: Event -> Effect Json
+eventData event = do
+  let EventType kind = Event.type_ event
+      keyboard = KeyboardEvent.fromEvent event
+      mouse = MouseEvent.fromEvent event
+      pressed keyboardFlag mouseFlag = maybe false keyboardFlag keyboard || maybe false mouseFlag mouse
+      key = fromMaybe "" $ (KeyboardEvent.key <$> keyboard) <|> (StorageEvent.fromEvent event >>= StorageEvent.key)
+      composing = maybe false KeyboardEvent.isComposing keyboard || maybe false InputEvent.isComposing (InputEvent.fromEvent event)
+      target = Event.target event >>= Element.fromEventTarget
+      read :: forall a. a -> (Element -> Effect a) -> Effect a
+      read fallback field = maybe (pure fallback) field target
+  id <- read "" Element.id
+  value <- read "" fieldValue
+  isChecked <- read false checked
+  range <- read noSelection selection
+  open <- read false dialogOpen
+  values <- read Object.empty dataset
+  path <- composedPath event
+  ancestors <- A.filter (_ /= "") <$> traverse (maybe (pure "") Element.id <<< Element.fromEventTarget) path
+  pure $ D.json
+    { type: kind, message: failureMessage event, key, code: maybe "" KeyboardEvent.code keyboard
+    , shift: pressed KeyboardEvent.shiftKey MouseEvent.shiftKey, meta: pressed KeyboardEvent.metaKey MouseEvent.metaKey
+    , ctrl: pressed KeyboardEvent.ctrlKey MouseEvent.ctrlKey, composing, id, tag: maybe "" Element.tagName target
+    , value, checked: isChecked, start: range.start, end: range.end, open, dataset: values, ancestors
+    , storageKey: key, x: maybe 0 MouseEvent.clientX mouse, y: maybe 0 MouseEvent.clientY mouse
+    }
 
 openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
 openSocket (SocketUrl url) opened message closed = do
@@ -435,7 +497,7 @@ installEventName name = case name of
   _ -> false
 
 subscribe :: EventSource -> String -> (Json -> Effect Unit) -> Effect (Effect Unit)
-subscribe target name emit = subscribeRaw target name \event -> do
+subscribe target name emit = subscribeEvent target name \event -> do
   when (installEventName name) do
     Event.preventDefault event
     keepInstallEvent event

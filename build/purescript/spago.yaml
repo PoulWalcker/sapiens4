@@ -29,6 +29,7 @@ package:
     - web-html
     - web-socket
     - web-storage
+    - web-uievents
 workspace:
   packageSet:
     registry: 81.11.0

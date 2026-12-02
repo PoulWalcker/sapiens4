@@ -32,7 +32,8 @@
             "web-events",
             "web-html",
             "web-socket",
-            "web-storage"
+            "web-storage",
+            "web-uievents"
           ]
         },
         "test": {

@@ -31,28 +31,6 @@ export const requestImpl = url => options => async () => {
   return {status: r.status, mime: r.headers.get('Content-Type') || '', text: await r.text()};
 };
 export const domException = error => error instanceof DOMException;
-const eventValue = e => ({
-  type: e.type,
-  message: e.message || e.reason?.message || '',
-  key: e.key || '',
-  code: e.code || '',
-  shift: !!e.shiftKey,
-  meta: !!e.metaKey,
-  ctrl: !!e.ctrlKey,
-  composing: !!e.isComposing,
-  id: e.target?.id || '',
-  tag: e.target?.tagName || '',
-  value: e.target?.value || '',
-  checked: !!e.target?.checked,
-  start: e.target?.selectionStart || 0,
-  end: e.target?.selectionEnd || 0,
-  open: !!e.target?.open,
-  dataset: {...e.target?.dataset},
-  ancestors: e.composedPath?.().map(n => n.id).filter(Boolean) || [],
-  storageKey: e.key || '',
-  x: e.clientX || 0,
-  y: e.clientY || 0
-});
 export const callback = name => emit => () => {
   const fn = value => emit(value)();
   window[name] = fn;
@@ -60,7 +38,15 @@ export const callback = name => emit => () => {
     if (window[name] === fn) delete window[name];
   };
 };
-export const eventData = e => () => eventValue(e);
+export const composedPath = event => () => event.composedPath();
+export const reason = event => event.reason;
+export const matchMedia = query => () => window.matchMedia(query);
+export const mediaMatches = media => () => media.matches;
+export const mediaTarget = media => media;
+export const visualViewport = () => window.visualViewport;
+export const viewportTarget = viewport => viewport;
+export const viewportHeight = viewport => () => viewport.height;
+export const viewportScale = viewport => () => viewport.scale;
 export const dataset = node => () => ({...node.dataset});
 export const computedStyle = node => name => () => getComputedStyle(node).getPropertyValue(name);
 export const setInlineStyle = node => name => value => () => node.style.setProperty(name, value);
@@ -205,25 +191,8 @@ export const callbackResult = name => fn => () => {
   window[name] = value => fn(value)();
 };
 
-export const subscribeEvent = target => name => emit => () => {
-  const node = target === "document" ? document : window;
-  const listener = e => emit(e)();
-  node.addEventListener(name, listener);
-  return () => node.removeEventListener(name, listener);
-};
 
-export const subscribeMedia = query => emit => () => {
-  const media = matchMedia(query);
-  const listener = () => emit();
-  media.addEventListener("change", listener);
-  return () => media.removeEventListener("change", listener);
-};
 export const sameSocket = a => b => a === b;
-export const listen = selector => event => action => () => {
-  const node = document.querySelector(selector);
-  node?.addEventListener(event, e => action(e)());
-};
-export const detail = event => event.detail || 0;
 export const callback2 = name => action => () => {
   window[name] = (a, b) => action(a)(b)();
 };
@@ -237,17 +206,6 @@ export const observeStorage = notify => () => {
 };
 export const nativeAvailable = () => !!nativeBridge();
 
-const eventTarget = target => {
-  if (target === 'document') return document;
-  if (target === 'viewport') return visualViewport;
-  return window;
-};
-export const subscribeRaw = target => name => emit => () => {
-  const node = eventTarget(target);
-  const fn = event => emit(event)();
-  node?.addEventListener(name, fn);
-  return () => node?.removeEventListener(name, fn);
-};
 export const promptInstall = event => async () => {
   await event.prompt();
 };
