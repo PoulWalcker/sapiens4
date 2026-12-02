@@ -10,7 +10,7 @@ import Sapiens.BrowserNative
     decodeQR, cameraStart, cameraStop, cameraQR, qrImage, parseMarkup, parseURL, encodeURI, decodeURI,
     base64Encode, base64Decode, byteKey, startHostCrypto, byteLength, digest, parseTime, formatDate,
     registerWorker, updateWorker, installPrompt, workerInstall, workerFetch, cacheAll, cacheKeys,
-    cacheDelete, cacheResponse, fetchResponse, activateWorker, requestBytes, removeAttribute, timestamp,
+    cacheDelete, cacheResponse, fetchResponse, activateWorker, removeAttribute, timestamp,
     styleSheet, callbackResult, subscribeEvent, subscribeMedia, FileSelection, chooseFile
   ) as Native
 import Sapiens.BrowserAudio (Voice, voiceStart, voiceStop) as Audio

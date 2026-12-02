@@ -24,8 +24,10 @@ package:
     - strings
     - tailrec
     - tuples
+    - js-promise-aff
     - web-dom
     - web-events
+    - web-fetch
     - web-html
     - web-socket
     - web-storage

@@ -6,10 +6,8 @@ export const orientationType = () => screen.orientation?.type;
 export const secureContext = () => isSecureContext;
 export const now = () => Date.now();
 export const uuid = () => crypto.randomUUID();
-export const requestImpl = url => options => async () => {
-  const r = await fetch(url, {...options, signal: AbortSignal.timeout(options.timeout)});
-  return {status: r.status, mime: r.headers.get('Content-Type') || '', text: await r.text()};
-};
+export const fetchWith = url => init => () => fetch(url, init);
+export const timeoutSignal = milliseconds => () => AbortSignal.timeout(milliseconds);
 export const domException = error => error instanceof DOMException;
 export const callback = name => emit => () => {
   const fn = value => emit(value)();
@@ -157,10 +155,6 @@ export const cacheDelete = key => async () => {
 export const fetchResponse = url => () => fetch(url);
 export const activateWorker = () => self.skipWaiting();
 
-export const requestBytesImpl = url => options => async () => {
-  const r = await fetch(url, {...options, signal: AbortSignal.timeout(options.timeout)});
-  return {status: r.status, mime: r.headers.get('Content-Type') || '', body: b64(new Uint8Array(await r.arrayBuffer()))};
-};
 export const timestamp = value => new Date(value).toISOString();
 
 export const callbackResult = name => fn => () => {

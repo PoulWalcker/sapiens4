@@ -18,6 +18,7 @@
             "halogen",
             "halogen-subscriptions",
             "integers",
+            "js-promise-aff",
             "maybe",
             "nullable",
             "numbers",
@@ -30,6 +31,7 @@
             "tuples",
             "web-dom",
             "web-events",
+            "web-fetch",
             "web-html",
             "web-socket",
             "web-storage",
@@ -81,11 +83,13 @@
         "halogen": "7.0.0",
         "halogen-subscriptions": "2.0.0",
         "halogen-vdom": "8.0.0",
+        "http-methods": "6.1.0",
         "identity": "6.0.1",
         "integers": "6.0.1",
         "invariant": "6.0.1",
         "js-date": "8.0.0",
         "js-promise": "1.0.0",
+        "js-promise-aff": "1.0.0",
         "lazy": "6.0.1",
         "lists": "7.0.1",
         "maybe": "6.0.1",
@@ -117,11 +121,13 @@
         "web-clipboard": "6.0.1",
         "web-dom": "6.0.0",
         "web-events": "4.0.0",
+        "web-fetch": "4.0.1",
         "web-file": "4.0.0",
         "web-html": "4.1.1",
         "web-pointerevents": "2.0.1",
         "web-socket": "4.0.1",
         "web-storage": "5.0.0",
+        "web-streams": "4.0.0",
         "web-touchevents": "4.0.1",
         "web-uievents": "5.0.0"
       }
@@ -675,6 +681,16 @@
         "web-events"
       ]
     },
+    "http-methods": {
+      "type": "registry",
+      "version": "6.1.0",
+      "integrity": "sha256-WbjEmCv6rysY/aKwlrcspyzShi5bIQy+AFpDzPMnSP4=",
+      "dependencies": [
+        "either",
+        "prelude",
+        "strings"
+      ]
+    },
     "identity": {
       "type": "registry",
       "version": "6.0.1",
@@ -732,6 +748,23 @@
         "maybe",
         "newtype",
         "prelude"
+      ]
+    },
+    "js-promise-aff": {
+      "type": "registry",
+      "version": "1.0.0",
+      "integrity": "sha256-gEKAdNnTWjXS+tTp/AhYl/ezloKfuoQFcBKrdOx2USo=",
+      "dependencies": [
+        "aff",
+        "control",
+        "effect",
+        "either",
+        "exceptions",
+        "foreign",
+        "js-promise",
+        "maybe",
+        "prelude",
+        "transformers"
       ]
     },
     "lazy": {
@@ -1127,6 +1160,31 @@
         "unsafe-coerce"
       ]
     },
+    "web-fetch": {
+      "type": "registry",
+      "version": "4.0.1",
+      "integrity": "sha256-04+Kgtwk6BYT9WJfmIkYtwgXbfe8TDKP0tTBMcu+jBw=",
+      "dependencies": [
+        "arraybuffer-types",
+        "arrays",
+        "effect",
+        "foldable-traversable",
+        "foreign-object",
+        "functions",
+        "http-methods",
+        "js-promise",
+        "maybe",
+        "newtype",
+        "nullable",
+        "prelude",
+        "record",
+        "tuples",
+        "typelevel-prelude",
+        "unfoldable",
+        "web-file",
+        "web-streams"
+      ]
+    },
     "web-file": {
       "type": "registry",
       "version": "4.0.0",
@@ -1215,6 +1273,21 @@
         "prelude",
         "unsafe-coerce",
         "web-events"
+      ]
+    },
+    "web-streams": {
+      "type": "registry",
+      "version": "4.0.0",
+      "integrity": "sha256-iKQbHh/3wNOWyGTZmWJZ1Yuri9J/wQIJKXcxrELaHVo=",
+      "dependencies": [
+        "arraybuffer-types",
+        "effect",
+        "exceptions",
+        "js-promise",
+        "maybe",
+        "nullable",
+        "prelude",
+        "tuples"
       ]
     },
     "web-touchevents": {

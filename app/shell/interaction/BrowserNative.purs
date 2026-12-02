@@ -21,10 +21,17 @@ import Control.Promise (Promise, fromAff, toAffE)
 import Data.Argonaut.Core (Json)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Traversable (traverse)
-import Data.Nullable (Nullable, toMaybe)
+import Data.Nullable (Nullable, notNull, null, toMaybe)
+import Data.Tuple (fst, snd)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
+import Promise.Aff as PromiseAff
 import Web.Event.Event (Event, EventType(..))
+import Web.Fetch.AbortController (AbortSignal)
+import Web.Fetch.Headers as Headers
+import Web.Fetch.RequestCache as RequestCache
+import Web.Fetch.RequestRedirect as RequestRedirect
+import Web.Fetch.Response as Fetch
 import Web.Event.EventTarget (EventTarget, addEventListener, eventListener, removeEventListener)
 import Web.Socket.Event.CloseEvent as CloseEvent
 import Web.Socket.Event.EventTypes as SocketEvent
@@ -82,7 +89,6 @@ newtype EventSource = EventSource String
 newtype Algorithm = Algorithm String
 
 foreign import data Camera :: Type
-foreign import data Response :: Type
 foreign import data NativeBridge :: Type
 foreign import nativeBridge :: Effect (Nullable NativeBridge)
 foreign import postNative :: NativeBridge -> Json -> Effect Unit
@@ -158,23 +164,33 @@ foreign import videoImage :: String -> Effect (Nullable Image)
 foreign import videoSize :: Image -> {width :: Int, height :: Int}
 foreign import getCamera :: Json -> Effect (Promise Camera)
 foreign import attachCamera :: String -> Camera -> Effect (Promise Unit)
-foreign import requestImpl :: String -> Json -> Effect (Promise Json)
-foreign import requestBytesImpl :: String -> Json -> Effect (Promise Json)
+type Response = Fetch.Response
+
+type FetchInit = {method :: String, headers :: Json, body :: Nullable String, redirect :: String, cache :: String, signal :: AbortSignal}
+
+foreign import fetchWith :: String -> FetchInit -> Effect (Promise Response)
+foreign import timeoutSignal :: Int -> Effect AbortSignal
 
 type HttpRequest = { method :: String, body :: String, headers :: Json }
 
+mimeType :: Response -> String
+mimeType response = maybe "" snd $ A.find ((_ == "content-type") <<< fst) $ Headers.toArray $ Fetch.headers response
+
 request :: String -> HttpRequest -> Effect (Promise Json)
-request url {method, body, headers} = requestImpl url $ D.json
-  {method, headers, body: if bodyless method then D.null else D.text body, timeout: 20000, redirect: "error", cache: "no-store"}
+request url {method, body, headers} = fromAff do
+  signal <- liftEffect $ timeoutSignal 20000
+  response <- toAffE $ fetchWith url
+    { method, headers, body: if bodyless method then null else notNull body, signal
+    , redirect: RequestRedirect.toString RequestRedirect.Error, cache: RequestCache.toString RequestCache.NoStore
+    }
+  text <- PromiseAff.toAffE $ Fetch.text response
+  pure $ D.json {status: Fetch.status response, mime: mimeType response, text}
 
 bodyless :: String -> Boolean
 bodyless method = case method of
   "GET" -> true
   "HEAD" -> true
   _ -> false
-
-requestBytes :: String -> Json -> Effect (Promise Json)
-requestBytes url headers = requestBytesImpl url $ D.json {headers, timeout: 20000, redirect: "error", cache: "no-store"}
 
 chooseFile :: String -> Int -> Aff (Maybe FileSelection)
 chooseFile accept limit = do
