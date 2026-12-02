@@ -17,7 +17,8 @@ import qualified Data.Text.Encoding as TE
 import System.Directory
 import System.FilePath
 import Types
-import NoteTemplate (Owner(..), renderMemo, escape)
+import Html (escape)
+import NoteTemplate (Owner(..), renderMemo)
 
 validate :: FilePath -> FilePath -> IO ()
 validate root p = do
