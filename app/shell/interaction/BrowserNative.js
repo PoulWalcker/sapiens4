@@ -31,16 +31,6 @@ export const requestImpl = url => options => async () => {
   return {status: r.status, mime: r.headers.get('Content-Type') || '', text: await r.text()};
 };
 export const domException = error => error instanceof DOMException;
-export const openSocket = url => opened => message => closed => () => {
-  const s = new WebSocket(url);
-  s.onopen = () => opened();
-  s.onmessage = e => message(typeof e.data === 'string' ? e.data : '')();
-  s.onclose = e => closed(e.code)();
-  s.onerror = () => s.close();
-  return s;
-};
-export const socketSend = socket => value => () => socket.send(value);
-export const socketClose = socket => () => socket.close();
 const eventValue = e => ({
   type: e.type,
   message: e.message || e.reason?.message || '',
@@ -283,7 +273,6 @@ export const subscribeMedia = query => emit => () => {
   media.addEventListener("change", listener);
   return () => media.removeEventListener("change", listener);
 };
-export const socketState = socket => () => socket.readyState;
 export const sameSocket = a => b => a === b;
 export const queryAll = selector => () => Array.from(document.querySelectorAll(selector));
 export const property = node => key => () => node[key] ?? null;

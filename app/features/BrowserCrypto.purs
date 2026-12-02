@@ -17,6 +17,7 @@ import Effect.Exception as E
 import Effect.Ref as Ref
 import Sapiens.BrowserNative as N
 import Sapiens.Data as D
+import Web.Socket.ReadyState (ReadyState(..))
 
 foreign import data Bytes :: Type
 foreign import decodeBytes :: String -> Nullable Bytes
@@ -126,7 +127,7 @@ createHost = do
   let
     connect = makeAff \done -> do
       current <- Ref.read state
-      active <- maybe (pure false) (map (_ < 2) <<< N.socketState) current.socket
+      active <- maybe (pure false) (map (_ < Closing) <<< N.socketState) current.socket
       if current.paused || active then done $ Right unit
       else do
         environment <- N.environment
@@ -142,7 +143,7 @@ createHost = do
                 Right job | isJust (toObject job) -> do
                   result <- E.try $ perform (D.s "operation" job) $ D.get "input" job
                   ready <- N.socketState connection
-                  when (ready == 1) $ N.socketSend connection $ D.encode $ case result of
+                  when (ready == Open) $ N.socketSend connection $ D.encode $ case result of
                     Right value -> D.json {id: D.get "id" job, ok: true, result: value}
                     Left _ -> D.json {id: D.get "id" job, ok: false}
                 _ -> N.socketClose connection)

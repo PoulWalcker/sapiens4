@@ -31,6 +31,7 @@
             "web-dom",
             "web-events",
             "web-html",
+            "web-socket",
             "web-storage"
           ]
         },
@@ -51,6 +52,7 @@
         "argonaut-codecs": "9.1.0",
         "argonaut-core": "7.0.0",
         "argonaut-traversals": "10.0.0",
+        "arraybuffer-types": "3.0.2",
         "arrays": "7.3.1",
         "bifunctors": "6.1.1",
         "catenable-lists": "7.0.1",
@@ -117,6 +119,7 @@
         "web-file": "4.0.0",
         "web-html": "4.1.1",
         "web-pointerevents": "2.0.1",
+        "web-socket": "4.0.1",
         "web-storage": "5.0.0",
         "web-touchevents": "4.0.1",
         "web-uievents": "5.0.0"
@@ -235,6 +238,12 @@
         "tuples",
         "unfoldable"
       ]
+    },
+    "arraybuffer-types": {
+      "type": "registry",
+      "version": "3.0.2",
+      "integrity": "sha256-p05cJnSkyeoB7VHzMyc2Eb1RwUaB7Nl0sQSqEGNEUD8=",
+      "dependencies": []
     },
     "arrays": {
       "type": "registry",
@@ -1174,6 +1183,24 @@
         "web-events",
         "web-html",
         "web-uievents"
+      ]
+    },
+    "web-socket": {
+      "type": "registry",
+      "version": "4.0.1",
+      "integrity": "sha256-oyGnpS7dy3qdhyJ5s/XBEWhClFYxtVDrP8/bA521jtI=",
+      "dependencies": [
+        "arraybuffer-types",
+        "effect",
+        "enums",
+        "foreign",
+        "maybe",
+        "newtype",
+        "partial",
+        "prelude",
+        "unsafe-coerce",
+        "web-events",
+        "web-file"
       ]
     },
     "web-storage": {

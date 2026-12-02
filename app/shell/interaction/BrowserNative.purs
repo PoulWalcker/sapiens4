@@ -2,7 +2,9 @@ module Sapiens.BrowserNative where
 
 import Prelude
 import Data.Array as A
-import Data.Either (Either(..))
+import Control.Monad.Except (runExcept)
+import Data.Either (Either(..), hush)
+import Foreign (readString)
 import Data.Int as I
 import Data.Number (abs)
 import Data.String as S
@@ -20,7 +22,14 @@ import Data.Traversable (traverse)
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
-import Web.Event.Event (Event)
+import Web.Event.Event (Event, EventType)
+import Web.Event.EventTarget (EventTarget, addEventListener, eventListener, removeEventListener)
+import Web.Socket.Event.CloseEvent as CloseEvent
+import Web.Socket.Event.EventTypes as SocketEvent
+import Web.Socket.Event.MessageEvent as MessageEvent
+import Web.Socket.ReadyState (ReadyState)
+import Web.Socket.WebSocket (WebSocket)
+import Web.Socket.WebSocket as WebSocket
 import Web.HTML (window)
 import Web.HTML.Window as Window
 import Web.Storage.Storage (Storage)
@@ -38,16 +47,12 @@ newtype CacheName = CacheName String
 newtype EventSource = EventSource String
 newtype Algorithm = Algorithm String
 
-foreign import data Socket :: Type
 foreign import data Camera :: Type
 foreign import data Response :: Type
 foreign import environment :: Effect Json
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
 foreign import domException :: Error -> Boolean
-foreign import openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
-foreign import socketSend :: Socket -> String -> Effect Unit
-foreign import socketClose :: Socket -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
 foreign import eventData :: Event -> Effect Json
 foreign import focus :: String -> Effect Unit
@@ -107,7 +112,6 @@ foreign import subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
 foreign import data Node :: Type
 foreign import data File :: Type
 foreign import data Image :: Type
-foreign import socketState :: Socket -> Effect Int
 foreign import sameSocket :: Socket -> Socket -> Boolean
 foreign import queryAll :: String -> Effect (Array Node)
 foreign import property :: Node -> String -> Effect Json
@@ -216,6 +220,37 @@ foreign import nodeTag :: Node -> String
 foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
+
+type Socket = WebSocket
+
+listenTo :: EventType -> (Event -> Effect Unit) -> EventTarget -> Effect (Effect Unit)
+listenTo name action target = do
+  listener <- eventListener action
+  addEventListener name listener false target
+  pure $ removeEventListener name listener false target
+
+openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
+openSocket (SocketUrl url) opened message closed = do
+  socket <- WebSocket.create url []
+  let target = WebSocket.toEventTarget socket
+      on name action = void $ listenTo name action target
+  on SocketEvent.onOpen $ const opened
+  on SocketEvent.onMessage $ message <<< messageText
+  on SocketEvent.onClose $ closed <<< maybe 0 CloseEvent.code <<< CloseEvent.fromEvent
+  on SocketEvent.onError $ const $ WebSocket.close socket
+  pure socket
+
+messageText :: Event -> String
+messageText event = fromMaybe "" $ MessageEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< MessageEvent.data_
+
+socketSend :: Socket -> String -> Effect Unit
+socketSend = WebSocket.sendString
+
+socketClose :: Socket -> Effect Unit
+socketClose = WebSocket.close
+
+socketState :: Socket -> Effect ReadyState
+socketState = WebSocket.readyState
 
 localStorage :: Effect Storage
 localStorage = window >>= Window.localStorage

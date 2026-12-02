@@ -27,6 +27,7 @@ package:
     - web-dom
     - web-events
     - web-html
+    - web-socket
     - web-storage
 workspace:
   packageSet:
