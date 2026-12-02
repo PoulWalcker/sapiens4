@@ -4,7 +4,7 @@ import Prelude
 import Data.Array as A
 import Data.Traversable (traverse)
 import Data.Foldable (traverse_)
-import Data.Maybe (Maybe, fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as S
 import Effect (Effect)
 import Effect.Ref as Ref
@@ -24,25 +24,25 @@ derive instance eqChoice :: Eq Choice
 
 type Setup = {choice :: Choice, directory :: String, busy :: Boolean, termsVersion :: String}
 
-elements :: forall a. (Element -> Maybe a) -> String -> Effect (Array a)
-elements cast selector = A.mapMaybe cast <$> N.queryAll selector
+elements :: forall a. (Element -> Maybe a) -> N.Selector -> Effect (Array a)
+elements cast (N.Selector selector) = A.mapMaybe cast <$> N.queryAll selector
 
-disable :: String -> Boolean -> Effect Unit
-disable selector flag = N.queryAll selector >>= traverse_ \node -> do
+disable :: N.Selector -> Boolean -> Effect Unit
+disable selector flag = elements Just selector >>= traverse_ \node -> do
   traverse_ (HTMLButtonElement.setDisabled flag) $ HTMLButtonElement.fromElement node
   traverse_ (HTMLInputElement.setDisabled flag) $ HTMLInputElement.fromElement node
 
-hide :: String -> Boolean -> Effect Unit
+hide :: N.Selector -> Boolean -> Effect Unit
 hide selector flag = elements HTMLElement.fromElement selector >>= traverse_ (HTMLElement.setHidden flag)
 
-caption :: String -> String -> Effect Unit
-caption selector text = N.queryAll selector >>= traverse_ (Node.setTextContent text <<< Element.toNode)
+caption :: N.Selector -> String -> Effect Unit
+caption selector text = elements Just selector >>= traverse_ (Node.setTextContent text <<< Element.toNode)
 
-hint :: String -> String -> Effect Unit
+hint :: N.Selector -> String -> Effect Unit
 hint selector text = elements HTMLElement.fromElement selector >>= traverse_ (HTMLElement.setTitle text)
 
 consentBoxes :: Effect (Array HTMLInputElement)
-consentBoxes = elements HTMLInputElement.fromElement "#terms-consent"
+consentBoxes = elements HTMLInputElement.fromElement $ N.Selector "#terms-consent"
 
 accepted :: Effect Boolean
 accepted = do
@@ -61,23 +61,23 @@ render state = do
   traverse_ (\{index, value} -> Element.setAttribute "aria-pressed" (pressed index) value) $
     A.mapWithIndex (\index value -> {index, value}) choices
   disabled <- blocked state
-  disable "button" disabled
-  disable "#terms-consent" state.busy
-  disable "#get-started" $ disabled || (state.choice == Existing && state.directory == "")
+  disable (N.Selector "button") disabled
+  disable (N.Selector "#terms-consent") state.busy
+  disable (N.Selector "#get-started") $ disabled || (state.choice == Existing && state.directory == "")
   let selected = state.choice == Existing && state.directory /= ""
   N.setAttribute (N.Selector "#storage-existing") (N.Attribute "data-change") $ if selected then "true" else "false"
-  hide "#storage-change" $ not selected
+  hide (N.Selector "#storage-change") $ not selected
   let parts = A.filter (_ /= "") $ S.split (S.Pattern "/") $ S.replaceAll (S.Pattern "\\") (S.Replacement "/") state.directory
       path = (if A.length parts > 2 then "…/" else "") <> S.joinWith "/" (A.takeEnd 2 parts)
-  caption "#storage-directory" $ if state.directory == "" then "Open existing data or start in an empty folder." else path
-  hint "#storage-directory" state.directory
+  caption (N.Selector "#storage-directory") $ if state.directory == "" then "Open existing data or start in an empty folder." else path
+  hint (N.Selector "#storage-directory") state.directory
 
 main :: Effect Unit
 main = do
   state <- Ref.new {choice: Fresh, directory: "", busy: false, termsVersion: ""}
   let
     update = Ref.read state >>= render
-    showSetup = update *> hide "main" false
+    showSetup = update *> hide (N.Selector "main") false
     post message = do
       current <- Ref.read state
       consent <- accepted
@@ -108,7 +108,7 @@ main = do
     update
   void $ N.callback "showStorageSetup" $ const showSetup
   void $ N.callback "storageError" \message -> do
-    caption "#error" $ D.str message
+    caption (N.Selector "#error") $ D.str message
     Ref.modify_ (_ {busy = false}) state
     showSetup
   void $ N.callback "storageLoading" $ const loading

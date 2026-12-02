@@ -8,7 +8,7 @@ import Data.Argonaut.Core (Json)
 import Data.Array as A
 import Data.Bifunctor (lmap)
 import Data.Either (Either(..), either, hush)
-import Data.Foldable (traverse_)
+import Data.Foldable (lookup, traverse_)
 import Data.Int as I
 import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Newtype (unwrap)
@@ -16,7 +16,6 @@ import Data.Nullable (Nullable, notNull, null, toMaybe)
 import Data.Number (abs)
 import Data.String as S
 import Data.Traversable (traverse)
-import Data.Tuple (fst, snd)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, effectCanceler, makeAff, nonCanceler, throwError)
 import Effect.Class (liftEffect)
@@ -143,7 +142,7 @@ foreign import composedPath :: Event -> Effect (Array EventTarget)
 foreign import reason :: Event -> Foreign
 foreign import dataset :: Element -> Effect (Object String)
 foreign import computedStyle :: Element -> String -> Effect String
-foreign import setInlineStyle :: Element -> String -> String -> Effect Unit
+foreign import setInlineStyle :: Element -> StyleProperty -> String -> Effect Unit
 
 foreign import domException :: Error -> Boolean
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
@@ -200,6 +199,11 @@ foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
 
+blankIfMissing :: Maybe String -> String
+blankIfMissing value = case value of
+  Just text -> text
+  Nothing -> ""
+
 nativeMessage :: Json -> Effect Unit
 nativeMessage value = nativeBridge >>= traverse_ (flip postNative value) <<< toMaybe
 
@@ -231,7 +235,7 @@ environment = do
   touch <- mediaQuery "(pointer: coarse)"
   width <- Window.innerWidth w
   height <- Window.innerHeight w
-  orientation <- fromMaybe "" <<< toMaybe <$> orientationType
+  orientation <- blankIfMissing <<< toMaybe <$> orientationType
   viewport <- toMaybe <$> visualViewport
   visibleHeight <- maybe (pure 0.0) viewportHeight viewport
   scale <- maybe (pure 0.0) viewportScale viewport
@@ -255,7 +259,7 @@ recoverStorage :: forall a. a -> Effect a -> Effect a
 recoverStorage fallback = catchException \failure -> if domException failure then pure fallback else throwException failure
 
 storageRead :: String -> Effect String
-storageRead key = recoverStorage "" $ fromMaybe "" <$> (localStorage >>= Storage.getItem key)
+storageRead key = recoverStorage "" $ blankIfMissing <$> (localStorage >>= Storage.getItem key)
 
 storageWrite :: StorageKey -> String -> Effect Boolean
 storageWrite (StorageKey key) value = recoverStorage false do
@@ -273,7 +277,7 @@ storageKeys = do
   A.catMaybes <$> traverse (flip Storage.key storage) (if count > 0 then A.range 0 (count - 1) else [])
 
 sessionRead :: String -> Effect String
-sessionRead key = fromMaybe "" <$> (sessionStorage >>= Storage.getItem key)
+sessionRead key = blankIfMissing <$> (sessionStorage >>= Storage.getItem key)
 
 sessionWrite :: StorageKey -> String -> Effect Unit
 sessionWrite (StorageKey key) value = sessionStorage >>= Storage.setItem key value
@@ -299,7 +303,7 @@ openSocket (SocketUrl url) opened message closed = do
   pure socket
 
 messageText :: Event -> String
-messageText event = fromMaybe "" $ MessageEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< MessageEvent.data_
+messageText event = blankIfMissing $ MessageEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< MessageEvent.data_
 
 socketSend :: Socket -> String -> Effect Unit
 socketSend = WebSocket.sendString
@@ -317,7 +321,7 @@ bodyless method = case method of
   _ -> false
 
 mimeType :: Response -> String
-mimeType response = maybe "" snd $ A.find ((_ == "content-type") <<< fst) $ Headers.toArray $ Fetch.headers response
+mimeType response = blankIfMissing $ lookup "content-type" $ Headers.toArray $ Fetch.headers response
 
 request :: String -> HttpRequest -> Effect (Promise Json)
 request url {method, body, headers} = fromAff do
@@ -360,9 +364,10 @@ detail :: Event -> Int
 detail = maybe 0 UIEvent.detail <<< UIEvent.fromEvent
 
 failureMessage :: Event -> String
-failureMessage event = case maybe "" ErrorEvent.message $ ErrorEvent.fromEvent event of
-  "" -> fromMaybe "" $ hush $ runExcept $ readProp "message" (reason event) >>= readString
-  message -> message
+failureMessage event = blankIfMissing $ (ErrorEvent.fromEvent event >>= written <<< ErrorEvent.message) <|> rejection
+  where
+  written message = if S.null message then Nothing else Just message
+  rejection = hush $ runExcept $ readProp "message" (reason event) >>= readString
 
 eventData :: Event -> Effect Json
 eventData event = do
@@ -370,7 +375,7 @@ eventData event = do
       keyboard = KeyboardEvent.fromEvent event
       mouse = MouseEvent.fromEvent event
       pressed keyboardFlag mouseFlag = maybe false keyboardFlag keyboard || maybe false mouseFlag mouse
-      key = fromMaybe "" $ (KeyboardEvent.key <$> keyboard) <|> (StorageEvent.fromEvent event >>= StorageEvent.key)
+      key = blankIfMissing $ (KeyboardEvent.key <$> keyboard) <|> (StorageEvent.fromEvent event >>= StorageEvent.key)
       composing = maybe false KeyboardEvent.isComposing keyboard || maybe false InputEvent.isComposing (InputEvent.fromEvent event)
       target = Event.target event >>= Element.fromEventTarget
       read :: forall a. a -> (Element -> Effect a) -> Effect a
@@ -384,9 +389,9 @@ eventData event = do
   path <- composedPath event
   ancestors <- A.filter (_ /= "") <$> traverse (maybe (pure "") Element.id <<< Element.fromEventTarget) path
   pure $ D.json
-    { type: kind, message: failureMessage event, key, code: maybe "" KeyboardEvent.code keyboard
+    { type: kind, message: failureMessage event, key, code: blankIfMissing $ KeyboardEvent.code <$> keyboard
     , shift: pressed KeyboardEvent.shiftKey MouseEvent.shiftKey, meta: pressed KeyboardEvent.metaKey MouseEvent.metaKey
-    , ctrl: pressed KeyboardEvent.ctrlKey MouseEvent.ctrlKey, composing, id, tag: maybe "" Element.tagName target
+    , ctrl: pressed KeyboardEvent.ctrlKey MouseEvent.ctrlKey, composing, id, tag: blankIfMissing $ Element.tagName <$> target
     , value, checked: isChecked, start: range.start, end: range.end, open, dataset: values, ancestors
     , storageKey: key, x: maybe 0 MouseEvent.clientX mouse, y: maybe 0 MouseEvent.clientY mouse
     }
@@ -408,7 +413,7 @@ withElement selector action = query selector >>= traverse_ action
 rootAttribute :: String -> Effect String
 rootAttribute name = do
   root <- page >>= HTMLDocument.toDocument >>> Document.documentElement
-  fromMaybe "" <<< join <$> traverse (Element.getAttribute name) root
+  blankIfMissing <<< join <$> traverse (Element.getAttribute name) root
 
 focus :: String -> Effect Unit
 focus selector = withElement selector $ traverse_ HTMLElement.focus <<< HTMLElement.fromElement
@@ -494,7 +499,7 @@ cssProperty :: Selector -> String -> Effect String
 cssProperty (Selector selector) name = query selector >>= maybe (pure "") (map S.trim <<< flip computedStyle name)
 
 setStyle :: Selector -> StyleProperty -> String -> Effect Unit
-setStyle (Selector selector) (StyleProperty name) value = withElement selector \node -> setInlineStyle node name value
+setStyle (Selector selector) name value = withElement selector \node -> setInlineStyle node name value
 
 setAttribute :: Selector -> Attribute -> String -> Effect Unit
 setAttribute (Selector selector) (Attribute name) value = withElement selector $ Element.setAttribute name value
@@ -572,7 +577,7 @@ pickFile accept = makeAff \done -> do
   pure nonCanceler
 
 readerError :: Foreign -> Error
-readerError failure = error $ fromMaybe "" $ hush $ runExcept $ readProp "message" failure >>= readString
+readerError failure = error $ fromMaybe "Could not read this file." $ hush $ runExcept $ readProp "message" failure >>= readString
 
 readDataURL :: File -> Aff String
 readDataURL file = makeAff \done -> do
@@ -674,7 +679,8 @@ digest (DigestPrefix prefix) keys = digestImpl (Algorithm "SHA-256") $ [base64En
 parseMarkup :: String -> Json
 parseMarkup = D.array <<< map read <<< markupNodes
   where
-  read node = case Node.nodeTypeIndex node of
-    3 -> D.json {text: nodeText node}
-    1 -> D.json {tag: maybe "" Element.localName $ Element.fromNode node, attrs: nodeAttrs node, children: map read $ nodeChildren node, text: nodeText node, source: nodeSource node}
-    _ -> D.empty
+  read node = case Element.fromNode node, Node.nodeTypeIndex node of
+    Just element, _ -> D.json
+      {tag: Element.localName element, attrs: nodeAttrs node, children: map read $ nodeChildren node, text: nodeText node, source: nodeSource node}
+    Nothing, 3 -> D.json {text: nodeText node}
+    Nothing, _ -> D.empty
