@@ -7,7 +7,7 @@ import Data.Int as I
 import Data.Number (abs)
 import Data.String as S
 import Effect.Class (liftEffect)
-import Effect.Exception (error)
+import Effect.Exception (Error, catchException, error, throwException)
 import Effect.Ref as Ref
 import Data.Foldable (traverse_)
 import Web.Event.Event as Event
@@ -15,11 +15,16 @@ import Sapiens.BrowserDatabase as Database
 import Sapiens.Data as D
 import Control.Promise (Promise, fromAff, toAffE)
 import Data.Argonaut.Core (Json)
-import Data.Maybe (Maybe(..), maybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Traversable (traverse)
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
 import Web.Event.Event (Event)
+import Web.HTML (window)
+import Web.HTML.Window as Window
+import Web.Storage.Storage (Storage)
+import Web.Storage.Storage as Storage
 
 newtype Selector = Selector String
 newtype Attribute = Attribute String
@@ -39,10 +44,7 @@ foreign import data Response :: Type
 foreign import environment :: Effect Json
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
-foreign import storageRead :: String -> Effect String
-foreign import storageWrite :: StorageKey -> String -> Effect Boolean
-foreign import storageRemove :: String -> Effect Unit
-foreign import storageKeys :: Effect (Array String)
+foreign import domException :: Error -> Boolean
 foreign import openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
 foreign import socketSend :: Socket -> String -> Effect Unit
 foreign import socketClose :: Socket -> Effect Unit
@@ -116,8 +118,6 @@ foreign import detail :: Event -> Int
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
 foreign import rootAttribute :: String -> Effect String
 foreign import topFrame :: Effect Boolean
-foreign import sessionRead :: String -> Effect String
-foreign import sessionWrite :: StorageKey -> String -> Effect Unit
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
 foreign import nativeAvailable :: Effect Boolean
 foreign import pickFile :: String -> Effect (Promise (Nullable File))
@@ -216,6 +216,39 @@ foreign import nodeTag :: Node -> String
 foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
+
+localStorage :: Effect Storage
+localStorage = window >>= Window.localStorage
+
+sessionStorage :: Effect Storage
+sessionStorage = window >>= Window.sessionStorage
+
+recoverStorage :: forall a. a -> Effect a -> Effect a
+recoverStorage fallback = catchException \failure -> if domException failure then pure fallback else throwException failure
+
+storageRead :: String -> Effect String
+storageRead key = recoverStorage "" $ fromMaybe "" <$> (localStorage >>= Storage.getItem key)
+
+storageWrite :: StorageKey -> String -> Effect Boolean
+storageWrite (StorageKey key) value = recoverStorage false do
+  storage <- localStorage
+  Storage.setItem key value storage
+  pure true
+
+storageRemove :: String -> Effect Unit
+storageRemove key = localStorage >>= Storage.removeItem key
+
+storageKeys :: Effect (Array String)
+storageKeys = do
+  storage <- localStorage
+  count <- Storage.length storage
+  A.catMaybes <$> traverse (flip Storage.key storage) (if count > 0 then A.range 0 (count - 1) else [])
+
+sessionRead :: String -> Effect String
+sessionRead key = fromMaybe "" <$> (sessionStorage >>= Storage.getItem key)
+
+sessionWrite :: StorageKey -> String -> Effect Unit
+sessionWrite (StorageKey key) value = sessionStorage >>= Storage.setItem key value
 
 database :: Database.Location -> String -> Database.Operation -> Effect (Promise Json)
 database = Database.database

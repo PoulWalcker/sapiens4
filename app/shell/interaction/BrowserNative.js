@@ -30,25 +30,7 @@ export const requestImpl = url => options => async () => {
   const r = await fetch(url, {...options, signal: AbortSignal.timeout(options.timeout)});
   return {status: r.status, mime: r.headers.get('Content-Type') || '', text: await r.text()};
 };
-export const storageRead = key => () => {
-  try {
-    return localStorage.getItem(key) || '';
-  } catch (error) {
-    if (error instanceof DOMException) return '';
-    throw error;
-  }
-};
-export const storageWrite = key => value => () => {
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch (error) {
-    if (error instanceof DOMException) return false;
-    throw error;
-  }
-};
-export const storageRemove = key => () => localStorage.removeItem(key);
-export const storageKeys = () => Object.keys(localStorage);
+export const domException = error => error instanceof DOMException;
 export const openSocket = url => opened => message => closed => () => {
   const s = new WebSocket(url);
   s.onopen = () => opened();
@@ -319,8 +301,6 @@ export const callback2 = name => action => () => {
 };
 export const rootAttribute = name => () => document.documentElement.getAttribute(name) || '';
 export const topFrame = () => window.top === window;
-export const sessionRead = key => () => sessionStorage.getItem(key) || '';
-export const sessionWrite = key => value => () => sessionStorage.setItem(key, value);
 export const observeStorage = notify => () => {
   const set = Storage.prototype.setItem;
   Storage.prototype.setItem = function (key, value) {
