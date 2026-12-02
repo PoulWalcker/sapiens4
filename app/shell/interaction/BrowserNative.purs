@@ -4,7 +4,7 @@ import Prelude
 import Data.Array as A
 import Control.Monad.Except (runExcept)
 import Data.Either (Either(..), hush)
-import Foreign (readString)
+import Foreign (readString, unsafeToForeign)
 import Data.Int as I
 import Data.Number (abs)
 import Data.String as S
@@ -30,7 +30,13 @@ import Web.Socket.Event.MessageEvent as MessageEvent
 import Web.Socket.ReadyState (ReadyState)
 import Web.Socket.WebSocket (WebSocket)
 import Web.Socket.WebSocket as WebSocket
+import Web.DOM.Document as Document
+import Web.DOM.Element as Element
 import Web.HTML (window)
+import Web.HTML.History (DocumentTitle(..), URL(..))
+import Web.HTML.History as History
+import Web.HTML.HTMLDocument as HTMLDocument
+import Web.HTML.Location as Location
 import Web.HTML.Window as Window
 import Web.Storage.Storage (Storage)
 import Web.Storage.Storage as Storage
@@ -59,17 +65,10 @@ foreign import focus :: String -> Effect Unit
 foreign import selectRange :: String -> Int -> Int -> Effect Unit
 foreign import measure :: String -> Effect Json
 foreign import measureChildren :: String -> Effect (Array Json)
-foreign import scrollIntoView :: String -> Effect Unit
 foreign import cssProperty :: Selector -> String -> Effect String
 foreign import setStyle :: Selector -> StyleProperty -> String -> Effect Unit
 foreign import setAttribute :: Selector -> Attribute -> String -> Effect Unit
-foreign import title :: String -> Effect Unit
 foreign import nativeMessage :: Json -> Effect Unit
-foreign import historyPush :: Json -> Effect Unit
-foreign import historyReplace :: String -> Effect Unit
-foreign import historyBack :: Effect Unit
-foreign import reload :: Effect Unit
-foreign import confirm :: String -> Effect Boolean
 foreign import clipboard :: String -> Effect (Promise Unit)
 type FileSelection =
   { name :: String
@@ -120,7 +119,6 @@ foreign import nodeAttribute :: Node -> Attribute -> String -> Effect Unit
 foreign import listen :: Selector -> String -> (Event -> Effect Unit) -> Effect Unit
 foreign import detail :: Event -> Int
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
-foreign import rootAttribute :: String -> Effect String
 foreign import topFrame :: Effect Boolean
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
 foreign import nativeAvailable :: Effect Boolean
@@ -251,6 +249,26 @@ socketClose = WebSocket.close
 
 socketState :: Socket -> Effect ReadyState
 socketState = WebSocket.readyState
+
+historyPush :: Json -> Effect Unit
+historyPush value = do
+  w <- window
+  href <- Window.location w >>= Location.href
+  Window.history w >>= History.pushState (unsafeToForeign value) (DocumentTitle "") (URL href)
+
+historyReplace :: String -> Effect Unit
+historyReplace path = window >>= Window.history >>= History.replaceState (unsafeToForeign D.null) (DocumentTitle "") (URL path)
+
+reload :: Effect Unit
+reload = window >>= Window.location >>= Location.reload
+
+confirm :: String -> Effect Boolean
+confirm text = window >>= Window.confirm text
+
+rootAttribute :: String -> Effect String
+rootAttribute name = do
+  root <- window >>= Window.document >>= HTMLDocument.toDocument >>> Document.documentElement
+  fromMaybe "" <<< join <$> traverse (Element.getAttribute name) root
 
 localStorage :: Effect Storage
 localStorage = window >>= Window.localStorage

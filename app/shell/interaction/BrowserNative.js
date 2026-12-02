@@ -91,8 +91,6 @@ const geometry = n => {
 export const measure = selector => () => geometry(document.querySelector(selector));
 export const measureChildren = selector => () =>
   [...(document.querySelector(selector)?.children || [])].map(geometry);
-export const scrollIntoView = selector => () =>
-  document.querySelector(selector)?.scrollIntoView({block: 'start'});
 export const cssProperty = selector => name => () => {
   const n = document.querySelector(selector);
   return n ? getComputedStyle(n).getPropertyValue(name).trim() : '';
@@ -101,18 +99,10 @@ export const setStyle = selector => name => value => () =>
   document.querySelector(selector)?.style.setProperty(name, value);
 export const setAttribute = selector => name => value => () =>
   document.querySelector(selector)?.setAttribute(name, value);
-export const title = value => () => {
-  document.title = value;
-};
 export const nativeMessage = value => () => {
   if (window.webkit?.messageHandlers?.browser) window.webkit.messageHandlers.browser.postMessage(value);
   else window.chrome?.webview?.postMessage(value);
 };
-export const historyPush = value => () => history.pushState(value, '');
-export const historyReplace = path => () => history.replaceState(null, '', path);
-export const historyBack = () => history.back();
-export const reload = () => location.reload();
-export const confirm = text => () => window.confirm(text);
 export const clipboard = text => () => navigator.clipboard.writeText(text);
 export const pickFile = accept => () => new Promise((resolve, reject) => {
   const input = document.createElement('input');
@@ -288,7 +278,6 @@ export const detail = event => event.detail || 0;
 export const callback2 = name => action => () => {
   window[name] = (a, b) => action(a)(b)();
 };
-export const rootAttribute = name => () => document.documentElement.getAttribute(name) || '';
 export const topFrame = () => window.top === window;
 export const observeStorage = notify => () => {
   const set = Storage.prototype.setItem;
