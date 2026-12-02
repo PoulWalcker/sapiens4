@@ -28,7 +28,6 @@ export const viewportScale = viewport => () => viewport.scale;
 export const dataset = node => () => ({...node.dataset});
 export const computedStyle = node => name => () => getComputedStyle(node).getPropertyValue(name);
 export const setInlineStyle = node => name => value => () => node.style.setProperty(name, value);
-export const clipboard = text => () => navigator.clipboard.writeText(text);
 export const canvasQR = image => width => height => () => {
   const canvas = document.createElement('canvas');
   canvas.width = width;

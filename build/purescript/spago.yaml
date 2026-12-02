@@ -25,6 +25,7 @@ package:
     - tailrec
     - tuples
     - js-promise-aff
+    - web-clipboard
     - web-dom
     - web-events
     - web-fetch

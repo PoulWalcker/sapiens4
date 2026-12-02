@@ -47,6 +47,7 @@ import Web.Socket.WebSocket (WebSocket)
 import Web.Socket.WebSocket as WebSocket
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import Web.Clipboard as Clipboard
 import Web.DOM.ChildNode as ChildNode
 import Web.DOM.Document as Document
 import Web.DOM.Element (Element)
@@ -121,7 +122,6 @@ foreign import dataset :: Element -> Effect (Object String)
 foreign import computedStyle :: Element -> String -> Effect String
 foreign import setInlineStyle :: Element -> String -> String -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
-foreign import clipboard :: String -> Effect (Promise Unit)
 type FileSelection =
   { name :: String
   , mime :: Maybe String
@@ -303,6 +303,11 @@ listenTo name action target = do
   listener <- eventListener action
   addEventListener name listener false target
   pure $ removeEventListener name listener false target
+
+clipboard :: String -> Effect (Promise Unit)
+clipboard text = fromAff do
+  board <- liftEffect $ window >>= Window.navigator >>= Clipboard.clipboard
+  maybe (throwError $ error "Clipboard unavailable.") (PromiseAff.toAffE <<< Clipboard.writeText text) board
 
 nativeMessage :: Json -> Effect Unit
 nativeMessage value = nativeBridge >>= traverse_ (flip postNative value) <<< toMaybe

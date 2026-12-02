@@ -29,6 +29,7 @@
             "strings",
             "tailrec",
             "tuples",
+            "web-clipboard",
             "web-dom",
             "web-events",
             "web-fetch",
