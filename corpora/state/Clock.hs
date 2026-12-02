@@ -52,7 +52,7 @@ after :: Clock -> Duration -> IO ()
 after clock = afterBeats clock . beats
 
 nextTick :: Clock -> IO ()
-nextTick clock = afterBeats clock 1
+nextTick (Clock ticks _) = atomically (dupTChan ticks) >>= void . atomically . readTChan
 
 every :: Duration -> Integer -> Bool
 every duration tick = tick `mod` beats duration == 0
@@ -63,8 +63,8 @@ afterBeats (Clock ticks _) count = do
  first <- atomically (readTChan channel)
  let wait = do
       tick <- atomically (readTChan channel)
-      when (tick < first + count - 1) wait
- when (count > 1) wait
+      when (tick < first + count) wait
+ wait
 
 within :: Clock -> Duration -> IO a -> IO (Maybe a)
 within clock duration action = either (const Nothing) Just <$> race (after clock duration) action
