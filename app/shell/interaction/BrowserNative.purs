@@ -1,6 +1,7 @@
 module Sapiens.BrowserNative where
 
 import Prelude
+import Control.Alt ((<|>))
 import Data.Array as A
 import Control.Monad.Except (runExcept)
 import Data.Either (Either(..), hush)
@@ -30,8 +31,25 @@ import Web.Socket.Event.MessageEvent as MessageEvent
 import Web.Socket.ReadyState (ReadyState)
 import Web.Socket.WebSocket (WebSocket)
 import Web.Socket.WebSocket as WebSocket
+import Foreign.Object (Object)
 import Web.DOM.Document as Document
+import Web.DOM.Element (Element)
 import Web.DOM.Element as Element
+import Web.DOM.HTMLCollection as HTMLCollection
+import Web.DOM.Node (Node)
+import Web.DOM.Node as Node
+import Web.DOM.NodeList as NodeList
+import Web.DOM.NonElementParentNode as NonElementParentNode
+import Web.DOM.ParentNode (QuerySelector(..))
+import Web.DOM.ParentNode as ParentNode
+import Web.HTML.HTMLDialogElement as HTMLDialogElement
+import Web.HTML.HTMLDocument (HTMLDocument)
+import Web.HTML.HTMLElement as HTMLElement
+import Web.HTML.HTMLInputElement (HTMLInputElement)
+import Web.HTML.HTMLInputElement as HTMLInputElement
+import Web.HTML.HTMLSelectElement as HTMLSelectElement
+import Web.HTML.HTMLTextAreaElement (HTMLTextAreaElement)
+import Web.HTML.HTMLTextAreaElement as HTMLTextAreaElement
 import Web.HTML (window)
 import Web.HTML.History (DocumentTitle(..), URL(..))
 import Web.HTML.History as History
@@ -59,15 +77,11 @@ foreign import environment :: Effect Json
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
 foreign import domException :: Error -> Boolean
+foreign import dataset :: Element -> Effect (Object String)
+foreign import computedStyle :: Element -> String -> Effect String
+foreign import setInlineStyle :: Element -> String -> String -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
 foreign import eventData :: Event -> Effect Json
-foreign import focus :: String -> Effect Unit
-foreign import selectRange :: String -> Int -> Int -> Effect Unit
-foreign import measure :: String -> Effect Json
-foreign import measureChildren :: String -> Effect (Array Json)
-foreign import cssProperty :: Selector -> String -> Effect String
-foreign import setStyle :: Selector -> StyleProperty -> String -> Effect Unit
-foreign import setAttribute :: Selector -> Attribute -> String -> Effect Unit
 foreign import nativeMessage :: Json -> Effect Unit
 foreign import clipboard :: String -> Effect (Promise Unit)
 type FileSelection =
@@ -98,24 +112,17 @@ foreign import cacheDelete :: String -> Effect (Promise Unit)
 foreign import fetchResponse :: String -> Effect (Promise Response)
 foreign import activateWorker :: Effect (Promise Unit)
 
-foreign import removeAttribute :: Selector -> Attribute -> Effect Unit
 foreign import timestamp :: Number -> String
 
-foreign import styleSheet :: StyleId -> String -> Effect Unit
 foreign import callbackResult :: String -> (Json -> Effect Json) -> Effect Unit
 
 foreign import subscribeEvent :: EventSource -> String -> (Event -> Effect Unit) -> Effect (Effect Unit)
 
 foreign import subscribeMedia :: String -> Effect Unit -> Effect (Effect Unit)
 
-foreign import data Node :: Type
 foreign import data File :: Type
 foreign import data Image :: Type
 foreign import sameSocket :: Socket -> Socket -> Boolean
-foreign import queryAll :: String -> Effect (Array Node)
-foreign import property :: Node -> String -> Effect Json
-foreign import setProperty :: Node -> String -> Json -> Effect Unit
-foreign import nodeAttribute :: Node -> Attribute -> String -> Effect Unit
 foreign import listen :: Selector -> String -> (Event -> Effect Unit) -> Effect Unit
 foreign import detail :: Event -> Int
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
@@ -206,15 +213,9 @@ foreign import registrationWorkers :: Registration -> Array (Nullable Worker)
 foreign import workerState :: Worker -> Effect String
 foreign import workerStateChange :: Worker -> Effect Unit -> Effect (Effect Unit)
 foreign import cachedResponse :: CacheName -> String -> Boolean -> Effect (Promise (Nullable Response))
-foreign import scrollTo :: String -> Number -> Effect Unit
-foreign import dialogOpen :: Node -> Effect Boolean
-foreign import openDialog :: Node -> Effect Unit
-foreign import closeDialog :: Node -> Effect Unit
 foreign import digestImpl :: Algorithm -> Array String -> Effect (Promise (Array Int))
 foreign import markupNodes :: String -> Array Node
-foreign import nodeType :: Node -> Int
 foreign import nodeText :: Node -> String
-foreign import nodeTag :: Node -> String
 foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
@@ -269,6 +270,125 @@ rootAttribute :: String -> Effect String
 rootAttribute name = do
   root <- window >>= Window.document >>= HTMLDocument.toDocument >>> Document.documentElement
   fromMaybe "" <<< join <$> traverse (Element.getAttribute name) root
+
+page :: Effect HTMLDocument
+page = window >>= Window.document
+
+query :: String -> Effect (Maybe Element)
+query selector = page >>= ParentNode.querySelector (QuerySelector selector) <<< HTMLDocument.toParentNode
+
+queryAll :: String -> Effect (Array Element)
+queryAll selector = do
+  nodes <- page >>= ParentNode.querySelectorAll (QuerySelector selector) <<< HTMLDocument.toParentNode >>= NodeList.toArray
+  pure $ A.mapMaybe Element.fromNode nodes
+
+withElement :: String -> (Element -> Effect Unit) -> Effect Unit
+withElement selector action = query selector >>= traverse_ action
+
+focus :: String -> Effect Unit
+focus selector = withElement selector $ traverse_ HTMLElement.focus <<< HTMLElement.fromElement
+
+data TextField = InputField HTMLInputElement | AreaField HTMLTextAreaElement
+
+textField :: Element -> Maybe TextField
+textField node = (InputField <$> HTMLInputElement.fromElement node) <|> (AreaField <$> HTMLTextAreaElement.fromElement node)
+
+selectRange :: String -> Int -> Int -> Effect Unit
+selectRange selector start end = withElement selector $ traverse_ select <<< textField
+  where
+  select = case _ of
+    InputField input -> HTMLInputElement.setSelectionRange start end "none" input
+    AreaField area -> HTMLTextAreaElement.setSelectionRange start end "none" area
+
+type Selection = {start :: Int, end :: Int}
+
+noSelection :: Selection
+noSelection = {start: 0, end: 0}
+
+selectable :: String -> Boolean
+selectable kind = A.elem kind ["text", "search", "url", "tel", "password"]
+
+selection :: Element -> Effect Selection
+selection node = case textField node of
+  Just (InputField input) -> do
+    kind <- HTMLInputElement.type_ input
+    if selectable kind then {start: _, end: _} <$> HTMLInputElement.selectionStart input <*> HTMLInputElement.selectionEnd input else pure noSelection
+  Just (AreaField area) -> {start: _, end: _} <$> HTMLTextAreaElement.selectionStart area <*> HTMLTextAreaElement.selectionEnd area
+  Nothing -> pure noSelection
+
+fieldValue :: Element -> Effect String
+fieldValue node = case textField node of
+  Just (InputField input) -> HTMLInputElement.value input
+  Just (AreaField area) -> HTMLTextAreaElement.value area
+  Nothing -> maybe (pure "") HTMLSelectElement.value $ HTMLSelectElement.fromElement node
+
+checked :: Element -> Effect Boolean
+checked = maybe (pure false) HTMLInputElement.checked <<< HTMLInputElement.fromElement
+
+dialogOpen :: Element -> Effect Boolean
+dialogOpen = maybe (pure false) HTMLDialogElement.open <<< HTMLDialogElement.fromElement
+
+focused :: Element -> Effect Boolean
+focused node = page >>= HTMLDocument.activeElement >>= maybe (pure false) \active -> do
+  let current = HTMLElement.toNode active
+      target = Element.toNode node
+  (&&) <$> Node.contains current target <*> Node.contains target current
+
+geometry :: Element -> Effect Json
+geometry node = do
+  rect <- Element.getBoundingClientRect node
+  scrollTop <- Element.scrollTop node
+  scrollHeight <- Element.scrollHeight node
+  clientHeight <- Element.clientHeight node
+  clientWidth <- Element.clientWidth node
+  scrollWidth <- Element.scrollWidth node
+  values <- dataset node
+  value <- fieldValue node
+  range <- selection node
+  text <- Node.textContent $ Element.toNode node
+  active <- focused node
+  open <- dialogOpen node
+  pure $ D.json
+    { x: rect.x, y: rect.y, width: rect.width, height: rect.height, top: rect.top, bottom: rect.bottom
+    , scrollTop, scrollHeight, clientHeight, clientWidth, scrollWidth, dataset: values, value
+    , start: range.start, end: range.end, text, focused: active, open
+    }
+
+measure :: String -> Effect Json
+measure selector = query selector >>= maybe (pure D.empty) geometry
+
+measureChildren :: String -> Effect (Array Json)
+measureChildren selector = query selector >>= maybe (pure []) \node ->
+  ParentNode.children (Element.toParentNode node) >>= HTMLCollection.toArray >>= traverse geometry
+
+scrollTo :: String -> Number -> Effect Unit
+scrollTo selector value = withElement selector $ Element.setScrollTop value
+
+cssProperty :: Selector -> String -> Effect String
+cssProperty (Selector selector) name = query selector >>= maybe (pure "") (map S.trim <<< flip computedStyle name)
+
+setStyle :: Selector -> StyleProperty -> String -> Effect Unit
+setStyle (Selector selector) (StyleProperty name) value = withElement selector \node -> setInlineStyle node name value
+
+setAttribute :: Selector -> Attribute -> String -> Effect Unit
+setAttribute (Selector selector) (Attribute name) value = withElement selector $ Element.setAttribute name value
+
+removeAttribute :: Selector -> Attribute -> Effect Unit
+removeAttribute (Selector selector) (Attribute name) = withElement selector $ Element.removeAttribute name
+
+styleSheet :: StyleId -> String -> Effect Unit
+styleSheet (StyleId id) css = do
+  document <- page
+  existing <- NonElementParentNode.getElementById id $ HTMLDocument.toNonElementParentNode document
+  sheet <- maybe (create $ HTMLDocument.toDocument document) pure existing
+  Node.setTextContent css $ Element.toNode sheet
+  where
+  create document = do
+    sheet <- Document.createElement "style" document
+    Element.setId id sheet
+    root <- Document.documentElement document
+    traverse_ (Node.appendChild (Element.toNode sheet) <<< Element.toNode) root
+    pure sheet
 
 localStorage :: Effect Storage
 localStorage = window >>= Window.localStorage
@@ -366,9 +486,11 @@ scroll selector value = do
   when (abs (D.n "scrollTop" current - value) > 1.0) $ scrollTo selector value
 
 showDialog :: String -> Boolean -> Effect Unit
-showDialog selector open = queryAll selector >>= traverse_ (\node -> do
-  opened <- dialogOpen node
-  when (open /= opened) $ if open then openDialog node else closeDialog node)
+showDialog selector open = queryAll selector >>= traverse_ (traverse_ toggle <<< HTMLDialogElement.fromElement)
+  where
+  toggle dialog = do
+    opened <- HTMLDialogElement.open dialog
+    when (open /= opened) $ if open then HTMLDialogElement.showModal dialog else HTMLDialogElement.close Nothing dialog
 
 newtype DigestPrefix = DigestPrefix String
 
@@ -378,9 +500,9 @@ digest (DigestPrefix prefix) keys = digestImpl (Algorithm "SHA-256") $ [base64En
 parseMarkup :: String -> Json
 parseMarkup = D.array <<< map read <<< markupNodes
   where
-  read node = case nodeType node of
+  read node = case Node.nodeTypeIndex node of
     3 -> D.json {text: nodeText node}
-    1 -> D.json {tag: nodeTag node, attrs: nodeAttrs node, children: map read $ nodeChildren node, text: nodeText node, source: nodeSource node}
+    1 -> D.json {tag: maybe "" Element.localName $ Element.fromNode node, attrs: nodeAttrs node, children: map read $ nodeChildren node, text: nodeText node, source: nodeSource node}
     _ -> D.empty
 
 qrImage :: String -> Effect (Promise String)

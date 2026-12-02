@@ -43,7 +43,7 @@ property :: Selector -> String -> Effect Json
 property (Selector selector) key = do
   nodes <- N.queryAll selector
   case nodes of
-    [node] -> N.property node key
+    [node] -> get node key
     _ -> E.throw $ "Missing " <> selector
 
 emit :: String -> Json -> Effect Unit
@@ -384,4 +384,4 @@ main = do
             let reply = case result of
                   Right value -> D.json {id,value}
                   Left failure -> D.json {id,error:E.message failure}
-            Setup.set "#spec-result" (Setup.Property "value") $ D.text $ D.encode reply
+            N.queryAll "#spec-result" >>= traverse_ \node -> set node "value" $ D.encode reply

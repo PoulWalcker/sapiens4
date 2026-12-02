@@ -61,44 +61,9 @@ export const callback = name => emit => () => {
   };
 };
 export const eventData = e => () => eventValue(e);
-export const focus = selector => () => document.querySelector(selector)?.focus();
-export const selectRange = selector => start => end => () =>
-  document.querySelector(selector)?.setSelectionRange(start, end);
-const geometry = n => {
-  if (!n) return {};
-  const r = n.getBoundingClientRect();
-  return {
-    x: r.x,
-    y: r.y,
-    width: r.width,
-    height: r.height,
-    top: r.top,
-    bottom: r.bottom,
-    scrollTop: n.scrollTop,
-    scrollHeight: n.scrollHeight,
-    clientHeight: n.clientHeight,
-    clientWidth: n.clientWidth,
-    scrollWidth: n.scrollWidth,
-    dataset: {...n.dataset},
-    value: n.value || '',
-    start: n.selectionStart || 0,
-    end: n.selectionEnd || 0,
-    text: n.textContent || '',
-    focused: document.activeElement === n,
-    open: !!n.open
-  };
-};
-export const measure = selector => () => geometry(document.querySelector(selector));
-export const measureChildren = selector => () =>
-  [...(document.querySelector(selector)?.children || [])].map(geometry);
-export const cssProperty = selector => name => () => {
-  const n = document.querySelector(selector);
-  return n ? getComputedStyle(n).getPropertyValue(name).trim() : '';
-};
-export const setStyle = selector => name => value => () =>
-  document.querySelector(selector)?.style.setProperty(name, value);
-export const setAttribute = selector => name => value => () =>
-  document.querySelector(selector)?.setAttribute(name, value);
+export const dataset = node => () => ({...node.dataset});
+export const computedStyle = node => name => () => getComputedStyle(node).getPropertyValue(name);
+export const setInlineStyle = node => name => value => () => node.style.setProperty(name, value);
 export const nativeMessage = value => () => {
   if (window.webkit?.messageHandlers?.browser) window.webkit.messageHandlers.browser.postMessage(value);
   else window.chrome?.webview?.postMessage(value);
@@ -234,18 +199,8 @@ export const requestBytesImpl = url => options => async () => {
   const r = await fetch(url, {...options, signal: AbortSignal.timeout(options.timeout)});
   return {status: r.status, mime: r.headers.get('Content-Type') || '', body: b64(new Uint8Array(await r.arrayBuffer()))};
 };
-export const removeAttribute = selector => name => () => document.querySelector(selector)?.removeAttribute(name);
 export const timestamp = value => new Date(value).toISOString();
 
-export const styleSheet = id => css => () => {
-  let s = document.getElementById(id);
-  if (!s) {
-    s = document.createElement("style");
-    s.id = id;
-    document.documentElement.append(s);
-  }
-  s.textContent = css;
-};
 export const callbackResult = name => fn => () => {
   window[name] = value => fn(value)();
 };
@@ -264,12 +219,6 @@ export const subscribeMedia = query => emit => () => {
   return () => media.removeEventListener("change", listener);
 };
 export const sameSocket = a => b => a === b;
-export const queryAll = selector => () => Array.from(document.querySelectorAll(selector));
-export const property = node => key => () => node[key] ?? null;
-export const setProperty = node => key => value => () => {
-  node[key] = value;
-};
-export const nodeAttribute = node => key => value => () => node.setAttribute(key, value);
 export const listen = selector => event => action => () => {
   const node = document.querySelector(selector);
   node?.addEventListener(event, e => action(e)());
@@ -314,13 +263,6 @@ export const cachedResponse = key => url => ignoreSearch => async () => {
   const cache = await caches.open(key);
   return (await cache.match(url, {ignoreSearch})) || null;
 };
-export const scrollTo = selector => value => () => {
-  const node = document.querySelector(selector);
-  if (node) node.scrollTop = value;
-};
-export const dialogOpen = node => () => node.open;
-export const openDialog = node => () => node.showModal();
-export const closeDialog = node => () => node.close();
 export const digestImpl = algorithm => parts => async () => {
   const chunks = parts.map(bytes);
   const data = new Uint8Array(chunks.reduce((n, b) => n + b.length, 0));
@@ -336,9 +278,7 @@ export const markupNodes = source => {
   template.innerHTML = source;
   return Array.from(template.content.childNodes);
 };
-export const nodeType = node => node.nodeType;
 export const nodeText = node => node.textContent || '';
-export const nodeTag = node => node.localName;
 export const nodeAttrs = node => Object.fromEntries(Array.from(node.attributes, a => [a.name, a.value]));
 export const nodeChildren = node => Array.from(node.childNodes);
 export const nodeSource = node => node.outerHTML;
