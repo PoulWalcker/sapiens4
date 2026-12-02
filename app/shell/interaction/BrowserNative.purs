@@ -4,14 +4,16 @@ import Prelude
 import Control.Alt ((<|>))
 import Data.Array as A
 import Control.Monad.Except (runExcept)
-import Data.Either (Either(..), hush)
+import Data.Bifunctor (lmap)
+import Data.Either (Either(..), either, hush)
+import Data.Newtype (unwrap)
 import Foreign (Foreign, readString, unsafeToForeign)
 import Foreign.Index (readProp)
 import Data.Int as I
 import Data.Number (abs)
 import Data.String as S
 import Effect.Class (liftEffect)
-import Effect.Exception (Error, catchException, error, throwException)
+import Effect.Exception (Error, catchException, error, throwException, try)
 import Effect.Ref as Ref
 import Data.Foldable (traverse_)
 import Web.Event.Event as Event
@@ -24,7 +26,7 @@ import Data.Traversable (traverse)
 import Data.Nullable (Nullable, notNull, null, toMaybe)
 import Data.Tuple (fst, snd)
 import Effect (Effect)
-import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler)
+import Effect.Aff (Aff, attempt, throwError, makeAff, effectCanceler, nonCanceler)
 import Promise.Aff as PromiseAff
 import Web.Event.Event (Event, EventType(..))
 import Web.Fetch.AbortController (AbortSignal)
@@ -32,6 +34,10 @@ import Web.Fetch.Headers as Headers
 import Web.Fetch.RequestCache as RequestCache
 import Web.Fetch.RequestRedirect as RequestRedirect
 import Web.Fetch.Response as Fetch
+import Web.File.File (File)
+import Web.File.File as File
+import Web.File.FileList as FileList
+import Web.File.FileReader as FileReader
 import Web.Event.EventTarget (EventTarget, addEventListener, eventListener, removeEventListener)
 import Web.Socket.Event.CloseEvent as CloseEvent
 import Web.Socket.Event.EventTypes as SocketEvent
@@ -41,6 +47,7 @@ import Web.Socket.WebSocket (WebSocket)
 import Web.Socket.WebSocket as WebSocket
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import Web.DOM.ChildNode as ChildNode
 import Web.DOM.Document as Document
 import Web.DOM.Element (Element)
 import Web.DOM.Element as Element
@@ -148,15 +155,11 @@ foreign import timestamp :: Number -> String
 foreign import callbackResult :: String -> (Json -> Effect Json) -> Effect Unit
 
 
-foreign import data File :: Type
 foreign import data Image :: Type
 foreign import sameSocket :: Socket -> Socket -> Boolean
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
 foreign import topFrame :: Effect Boolean
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
-foreign import pickFile :: String -> Effect (Promise (Nullable File))
-foreign import fileInfo :: File -> {name :: String, mime :: String, size :: Number}
-foreign import readFile :: File -> Effect (Promise String)
 foreign import canvasQR :: Image -> Int -> Int -> Effect String
 foreign import loadImage :: String -> Effect (Promise Image)
 foreign import imageSize :: Image -> {width :: Int, height :: Int}
@@ -192,20 +195,59 @@ bodyless method = case method of
   "HEAD" -> true
   _ -> false
 
+hiddenInput :: String
+hiddenInput = "position:fixed;left:-10000px;width:1px;height:1px;opacity:0"
+
+pickFile :: String -> Aff (Maybe File)
+pickFile accept = makeAff \done -> do
+  document <- page
+  element <- Document.createElement "input" $ HTMLDocument.toDocument document
+  case HTMLInputElement.fromElement element of
+    Nothing -> done $ Left $ error "File picker unavailable."
+    Just input -> do
+      HTMLInputElement.setType "file" input
+      HTMLInputElement.setAccept accept input
+      Element.setAttribute "style" hiddenInput element
+      HTMLDocument.body document >>= traverse_ (Node.appendChild (Element.toNode element) <<< HTMLElement.toNode)
+      settled <- Ref.new false
+      let finish outcome = do
+            finished <- Ref.read settled
+            unless finished do
+              Ref.write true settled
+              ChildNode.remove $ Element.toChildNode element
+              done outcome
+          on name action = void $ listenTo (EventType name) (const action) $ Element.toEventTarget element
+      on "cancel" $ finish $ Right Nothing
+      on "change" $ HTMLInputElement.files input >>= finish <<< Right <<< (_ >>= FileList.item 0)
+      clicked <- try $ HTMLElement.click $ HTMLInputElement.toHTMLElement input
+      either (finish <<< Left) pure clicked
+  pure nonCanceler
+
+readerError :: Foreign -> Error
+readerError failure = error $ fromMaybe "" $ hush $ runExcept $ readProp "message" failure >>= readString
+
+readDataURL :: File -> Aff String
+readDataURL file = makeAff \done -> do
+  reader <- FileReader.fileReader
+  let on name action = void $ listenTo (EventType name) (const action) $ FileReader.toEventTarget reader
+  on "error" $ FileReader.error reader >>= done <<< Left <<< readerError
+  on "abort" $ done $ Left $ error "File reading was cancelled."
+  on "load" $ FileReader.result reader >>= done <<< lmap (const $ error "Could not read this file.") <<< runExcept <<< readString
+  FileReader.readAsDataURL (File.toBlob file) reader
+  pure nonCanceler
+
 chooseFile :: String -> Int -> Aff (Maybe FileSelection)
 chooseFile accept limit = do
-  selected <- toAffE $ pickFile accept
-  case toMaybe selected of
+  selected <- pickFile accept
+  case selected of
     Nothing -> pure Nothing
     Just file -> do
-      let info = fileInfo file
-      when (info.size > I.toNumber limit) $ throwError $ error "File is too large."
-      content <- toAffE $ readFile file
+      let size = File.size file
+      when (size > I.toNumber limit) $ throwError $ error "File is too large."
+      content <- readDataURL file
       case S.indexOf (S.Pattern ",") content of
         Nothing -> throwError $ error "Could not read this file."
-        Just index ->
-          let mime = if info.mime == "" then Nothing else Just info.mime
-          in pure $ Just {name: info.name, mime, size: info.size, data: S.drop (index + 1) content}
+        Just index -> pure $ Just {name: File.name file, mime: unwrap <$> File.type_ file, size, data: S.drop (index + 1) content}
 
 readQR :: Image -> {width :: Int, height :: Int} -> Int -> Effect Json
 readQR image size limit = do

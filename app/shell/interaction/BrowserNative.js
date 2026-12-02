@@ -29,35 +29,6 @@ export const dataset = node => () => ({...node.dataset});
 export const computedStyle = node => name => () => getComputedStyle(node).getPropertyValue(name);
 export const setInlineStyle = node => name => value => () => node.style.setProperty(name, value);
 export const clipboard = text => () => navigator.clipboard.writeText(text);
-export const pickFile = accept => () => new Promise((resolve, reject) => {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = accept;
-  input.style.cssText = 'position:fixed;left:-10000px;width:1px;height:1px;opacity:0';
-  document.body.appendChild(input);
-  let settled = false;
-  const finish = (fn, value) => {
-    if (settled) return;
-    settled = true;
-    input.remove();
-    fn(value);
-  };
-  input.addEventListener('cancel', () => finish(resolve, null));
-  input.addEventListener('change', () => finish(resolve, input.files[0] || null));
-  try {
-    input.click();
-  } catch (error) {
-    finish(reject, error);
-  }
-});
-export const fileInfo = file => ({name: file.name, mime: file.type, size: file.size});
-export const readFile = file => () => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onerror = () => reject(reader.error);
-  reader.onabort = () => reject(new Error('File reading was cancelled.'));
-  reader.onload = () => resolve(reader.result);
-  reader.readAsDataURL(file);
-});
 export const canvasQR = image => width => height => () => {
   const canvas = document.createElement('canvas');
   canvas.width = width;
