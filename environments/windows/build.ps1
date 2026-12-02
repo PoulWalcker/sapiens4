@@ -69,7 +69,7 @@ try {
     foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'icons.sha256')) {
         $expected, $path = $line -split '  ', 2
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repo $path)).Hash
-        if ($actual -ne $expected) { throw 'Icon resources changed. Run environments/windows/regenerate-icons.ps1 and commit both ICO files and icons.sha256.' }
+        if ($actual -ne $expected) { throw 'Icon resources changed. Run .build/bin/sapiens4 build-icons and commit both ICO files and icons.sha256.' }
     }
     & runghc build/Build.hs
     if ($LASTEXITCODE -ne 0) { throw 'Haskell application build failed' }

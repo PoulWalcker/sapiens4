@@ -1,4 +1,4 @@
-module HeadlessBrowser (startHeadlessBrowser) where
+module HeadlessBrowser (startHeadlessBrowser, configuredBrowser) where
 
 import Platform (ClientOS(..), nativeOS)
 import BrowserCrypto (BrowserCrypto, awaitBrowser, awaitNoBrowser)
@@ -25,6 +25,9 @@ browserSetting = maybe Discover fromValue
    | null value = Discover
    | otherwise = fromMaybe (Configured value) (lookup value keywords)
   keywords = [("off", Disabled)]
+
+configuredBrowser :: IO (Maybe FilePath)
+configuredBrowser = lookupEnv "SAPIENS_HEADLESS_BROWSER" >>= findBrowser . browserSetting
 
 startHeadlessBrowser :: BrowserCrypto -> Int -> IO (IO ())
 startHeadlessBrowser crypto port = do

@@ -17,6 +17,7 @@ import qualified HostUpdateProtocol as Update
 import qualified Telemetry
 import Assets
 import BuildUI
+import BuildIcons
 import Computer
 import Server
 import Setup
@@ -77,6 +78,7 @@ run args = do
  setEnv "SAPIENS_REPOSITORY" root
  case args of
   ["build-ui"] -> buildUI root
+  ["build-icons"] -> buildIcons root
   ["control",config,payload] -> jsonCommand $ do
    value <- either (failure 400 . T.pack) pure (eitherDecode (BL.fromStrict (TE.encodeUtf8 (T.pack payload))))
    require (case value of Object _ -> True; _ -> False) 400 "Expected a JSON object"

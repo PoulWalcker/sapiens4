@@ -75,6 +75,7 @@ common host
     HostUpdateProtocol,
     Assets,
     BuildUI,
+    BuildIcons,
     Computer,
     Delegation,
     Execution,

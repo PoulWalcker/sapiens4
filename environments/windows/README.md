@@ -19,5 +19,5 @@ Automatic updates verify the SHA-256 digest published by GitHub for the release
 asset. To sign a release, install signtool, set `SAPIENS_WINDOWS_CERT_THUMBPRINT`,
 and add `-PublicRelease`.
 `win-arm64` requires a matching toolchain; device qualification is pending.
-Regenerate changed icons with `.\environments\windows\regenerate-icons.ps1`.
+Regenerate changed icons with `.build\bin\sapiens4 build-icons` (needs Chrome or Edge).
 [Remote control](../../docs/remote.md) · [Tests](../../docs/testing.md)

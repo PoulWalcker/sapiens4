@@ -11,7 +11,6 @@
   "devDependencies": {
     "esbuild": "0.25.12",
     "purescript": "0.15.16",
-    "sharp": "0.35.5",
     "spago": "1.0.5"
   }
 }
