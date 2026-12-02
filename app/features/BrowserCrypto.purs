@@ -134,19 +134,17 @@ createHost = do
         let url = D.replace "^http" "ws" (D.s "origin" environment) <> "/api/host/crypto"
         socketRef <- Ref.new Nothing
         socket <- N.openSocket (N.SocketUrl url) (done $ Right unit)
-          (\raw -> do
+          (\frame -> do
             sock <- Ref.read socketRef
-            case sock of
-              Nothing -> pure unit
-              Just connection | S.length raw > 24000000 -> N.socketClose connection
-              Just connection -> case jsonParser raw of
-                Right job | isJust (toObject job) -> do
-                  result <- E.try $ perform (D.s "operation" job) $ D.get "input" job
-                  ready <- N.socketState connection
-                  when (ready == Open) $ N.socketSend connection $ D.encode $ case result of
-                    Right value -> D.json {id: D.get "id" job, ok: true, result: value}
-                    Left _ -> D.json {id: D.get "id" job, ok: false}
-                _ -> N.socketClose connection)
+            case sock, frame of
+              Nothing, _ -> pure unit
+              Just connection, Just raw | S.length raw <= 24000000, Right job <- jsonParser raw, isJust (toObject job) -> do
+                result <- E.try $ perform (D.s "operation" job) $ D.get "input" job
+                ready <- N.socketState connection
+                when (ready == Open) $ N.socketSend connection $ D.encode $ case result of
+                  Right value -> D.json {id: D.get "id" job, ok: true, result: value}
+                  Left _ -> D.json {id: D.get "id" job, ok: false}
+              Just connection, _ -> N.socketClose connection)
           (\_ -> do
             done $ Right unit
             owner <- Ref.read socketRef

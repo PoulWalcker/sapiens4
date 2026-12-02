@@ -3,7 +3,7 @@ module Sapiens.Navigation where
 import Prelude
 import Sapiens.Environment (Environment)
 import Data.Array as A
-import Data.Maybe (fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Argonaut.Core (Json)
 import Sapiens.Data as D
 
@@ -155,10 +155,15 @@ ios env = D.matches "iPad|iPhone|iPod" (env.userAgent) || env.platform == "MacIn
 limit :: Environment -> Int
 limit env
   | not (env.touch) && env.width > 600.0 = 3
-  | env.orientation == "portrait-primary" || env.orientation == "portrait-secondary" = 1
-  | env.orientation == "landscape-primary" || env.orientation == "landscape-secondary" = 2
-  | env.height >= env.width = 1
-  | otherwise = 2
+  | otherwise = fromMaybe (if env.height >= env.width then 1 else 2) $ env.orientation >>= orientationLimit
+
+orientationLimit :: String -> Maybe Int
+orientationLimit orientation = case orientation of
+  "portrait-primary" -> Just 1
+  "portrait-secondary" -> Just 1
+  "landscape-primary" -> Just 2
+  "landscape-secondary" -> Just 2
+  _ -> Nothing
 
 visiblePanes :: Int -> Boolean -> Array Pane -> Array Pane
 visiblePanes maxPanes workspace panes =

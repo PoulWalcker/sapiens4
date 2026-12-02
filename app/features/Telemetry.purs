@@ -2,7 +2,7 @@ module Sapiens.Telemetry where
 
 import Prelude
 import Data.Argonaut.Core (Json)
-import Data.Maybe (maybe)
+import Data.Maybe (Maybe(..), maybe)
 import Effect (Effect)
 import Sapiens.Data as D
 import Sapiens.Environment (Environment, clientDetails)
@@ -27,10 +27,8 @@ heartbeatDue hostConsent sourceConsent interval previous now env = consented && 
 deviceConsent :: Boolean -> Environment -> Effect Boolean
 deviceConsent browserConsent env = if env.native then pure true else map (\saved -> browserConsent && consentGiven saved) (B.storageRead browserConsentKey)
 
-consentGiven :: String -> Boolean
-consentGiven saved = case saved of
-  "true" -> true
-  _ -> false
+consentGiven :: Maybe String -> Boolean
+consentGiven saved = saved == Just (show true)
 
 requestMetadata :: Environment -> Json
 requestMetadata env =

@@ -78,9 +78,7 @@ preferences messages = do
   traverse_ (\{key, value} -> void $ N.storageWrite (N.StorageKey key) value)
     [{key:"s4.native.storage",value:"old-root"},{key:"s4.workspace.old",value:"private"},{key:"s4.snapshot.old",value:"private"},{key:"unrelated",value:"keep"}]
   let install address saved token = callback "sapiensPreferences" $ D.array [D.text address,D.text "new-root",saved,D.text token]
-      read key = do
-        keys <- N.storageKeys
-        if A.elem key keys then D.text <$> N.storageRead key else pure D.null
+      read key = maybe D.null D.text <$> N.storageRead key
   install origin (D.json {"sapi-color-theme":"dark","s4.active":"owner",forbidden:"drop"}) "restore-once"
   restored <- traverse read ["sapi-color-theme","s4.active","s4.workspace.old","s4.snapshot.old","unrelated","forbidden"]
   check "Restore root" restored [D.text "dark",D.text "owner",D.null,D.null,D.text "keep",D.null]
@@ -89,19 +87,19 @@ preferences messages = do
       staleDraft = "old"
   void $ N.storageWrite (N.StorageKey "sapi-color-theme") localTheme
   install origin (D.json {"sapi-color-theme":"dark"}) "restore-once"
-  restoredOnce <- (_ == localTheme) <$> N.storageRead "sapi-color-theme"
+  restoredOnce <- (_ == Just localTheme) <$> N.storageRead "sapi-color-theme"
   before <- Ref.read messages
   install "https://untrusted.invalid" (D.json {"sapi-color-theme":"dark"}) "foreign"
   after <- Ref.read messages
   root <- N.storageRead "s4.native.storage"
   void $ N.storageWrite (N.StorageKey "forbidden") "still-local"
   notified <- Ref.read messages
-  check "Restore token and origin" (restoredOnce && before == after && root == newRoot) true
+  check "Restore token and origin" (restoredOnce && before == after && root == Just newRoot) true
   check "Publish allowed preferences" (A.all (Preferences.allowed <<< D.s "key" <<< D.get "clientPreferences") notified) true
   check "Theme reporting" (A.any (\value -> D.get "clientPreferences" value == D.json {key:"sapi-color-theme",value:"light"}) notified) true
   void $ N.storageWrite (N.StorageKey "s4.workspace.stale") staleDraft
   install origin D.null "restore-snapshot"
-  keptWithoutSnapshot <- (_ == staleDraft) <$> N.storageRead "s4.workspace.stale"
+  keptWithoutSnapshot <- (_ == Just staleDraft) <$> N.storageRead "s4.workspace.stale"
   install origin (D.json {"sapi-color-theme":"dark","s4.workspace.saved":"draft"}) "restore-snapshot"
   keys <- N.storageKeys
   emit "sapiens-preferences-flush" $ D.text "flush-nonce"

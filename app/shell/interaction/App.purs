@@ -10,7 +10,7 @@ import Control.Promise (toAffE)
 import Data.Argonaut.Core (Json, toString)
 import Data.Array as A
 import Data.Either (Either(..), either)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Foldable (traverse_)
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff, Milliseconds(..), delay, try)
@@ -83,7 +83,7 @@ handle runtime input = session input
       savedTheme <- liftEffect $ B.storageRead "sapi-color-theme"
       browserConsent <- liftEffect $ B.storageRead Telemetry.browserConsentKey
       H.modify_ _ {browserTelemetryEnabled=Telemetry.consentGiven browserConsent}
-      H.modify_ \m -> m {now=now,theme=if A.elem savedTheme ["dark","light"] then savedTheme else m.theme}
+      H.modify_ \m -> m {now=now,theme=fromMaybe m.theme $ A.find (\known -> Just known == savedTheme) ["dark","light"]}
       m <- H.get
       when (m.env.native && not (M.remote m)) do
         void $ H.subscribe $ HS.makeEmitter \emit ->
@@ -154,7 +154,7 @@ handle runtime input = session input
     RefreshTheme -> do
       saved <- liftEffect $ B.storageRead "sapi-color-theme"
       env <- liftEffect Platform.environment
-      H.modify_ _ {theme=if A.elem saved ["dark","light"] then saved else if env.dark then "dark" else "light"}
+      H.modify_ _ {theme=fromMaybe (if env.dark then "dark" else "light") $ A.find (\known -> Just known == saved) ["dark","light"]}
       E.sync runtime
     Theme -> H.get >>= \m -> E.runUpdate runtime dispatch $ U.SetTheme $ if m.theme == "dark" then "light" else "dark"
     Persist -> E.runUpdate runtime dispatch U.Persist

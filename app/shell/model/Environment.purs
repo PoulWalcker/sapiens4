@@ -12,7 +12,7 @@ type Environment =
   { origin :: String, href :: String, path :: String, hash :: String, search :: String
   , contentType :: String, body :: Object String, userAgent :: String, platform :: String
   , touchPoints :: Number, installed :: Boolean, dark :: Boolean, touch :: Boolean
-  , width :: Number, height :: Number, orientation :: String
+  , width :: Number, height :: Number, orientation :: Maybe String
   , viewportHeight :: Number, viewportScale :: Number, hidden :: Boolean
   , secure :: Boolean, native :: Boolean, online :: Boolean
   }

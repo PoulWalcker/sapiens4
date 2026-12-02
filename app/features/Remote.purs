@@ -231,9 +231,9 @@ connect client = do
           when (generation == version) action
     socket <- liftEffect $ B.openSocket (B.SocketUrl (D.replace "^http" "ws" (D.s "relay" session) <> "/api/socket"))
       (current $ send client $ D.json {type: "auth", room: D.get "room" session, token: D.get "token" session})
-      (\raw -> current do
+      (\frame -> current do
         result <- Exception.try do
-          case decodeRelayEvent raw of
+          case maybe (Left "Binary relay frame") decodeRelayEvent frame of
             Left _ -> close client
             Right RelayReady -> Ref.write Ready client.state
             Right (RelayRejected reason) -> rejectAll client reason

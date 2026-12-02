@@ -5,7 +5,7 @@ import Control.Promise (toAffE)
 import Data.Argonaut.Core (Json)
 import Data.Array as A
 import Data.Foldable (traverse_)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.String as S
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -50,7 +50,7 @@ create = ado
   in {idleTabs,updates,clients,credentials,camera,pairing,persistedSnapshot,telemetryHeartbeat,telemetryChecked}
 
 read :: String -> Effect Json
-read key = D.parse <$> B.storageRead key
+read key = maybe D.null D.parse <$> B.storageRead key
 
 write :: String -> Json -> Effect Boolean
 write key value = do

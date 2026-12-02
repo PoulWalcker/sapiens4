@@ -199,11 +199,6 @@ foreign import nodeAttrs :: Node -> Json
 foreign import nodeChildren :: Node -> Array Node
 foreign import nodeSource :: Node -> String
 
-blankIfMissing :: Maybe String -> String
-blankIfMissing value = case value of
-  Just text -> text
-  Nothing -> ""
-
 nativeMessage :: Json -> Effect Unit
 nativeMessage value = nativeBridge >>= traverse_ (flip postNative value) <<< toMaybe
 
@@ -235,7 +230,7 @@ environment = do
   touch <- mediaQuery "(pointer: coarse)"
   width <- Window.innerWidth w
   height <- Window.innerHeight w
-  orientation <- blankIfMissing <<< toMaybe <$> orientationType
+  orientation <- toMaybe <$> orientationType
   viewport <- toMaybe <$> visualViewport
   visibleHeight <- maybe (pure 0.0) viewportHeight viewport
   scale <- maybe (pure 0.0) viewportScale viewport
@@ -258,8 +253,8 @@ sessionStorage = window >>= Window.sessionStorage
 recoverStorage :: forall a. a -> Effect a -> Effect a
 recoverStorage fallback = catchException \failure -> if domException failure then pure fallback else throwException failure
 
-storageRead :: String -> Effect String
-storageRead key = recoverStorage "" $ blankIfMissing <$> (localStorage >>= Storage.getItem key)
+storageRead :: String -> Effect (Maybe String)
+storageRead key = recoverStorage Nothing $ localStorage >>= Storage.getItem key
 
 storageWrite :: StorageKey -> String -> Effect Boolean
 storageWrite (StorageKey key) value = recoverStorage false do
@@ -276,8 +271,8 @@ storageKeys = do
   count <- Storage.length storage
   A.catMaybes <$> traverse (flip Storage.key storage) (if count > 0 then A.range 0 (count - 1) else [])
 
-sessionRead :: String -> Effect String
-sessionRead key = blankIfMissing <$> (sessionStorage >>= Storage.getItem key)
+sessionRead :: String -> Effect (Maybe String)
+sessionRead key = sessionStorage >>= Storage.getItem key
 
 sessionWrite :: StorageKey -> String -> Effect Unit
 sessionWrite (StorageKey key) value = sessionStorage >>= Storage.setItem key value
@@ -291,7 +286,7 @@ listenTo name action target = do
   addEventListener name listener false target
   pure $ removeEventListener name listener false target
 
-openSocket :: SocketUrl -> Effect Unit -> (String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
+openSocket :: SocketUrl -> Effect Unit -> (Maybe String -> Effect Unit) -> (Int -> Effect Unit) -> Effect Socket
 openSocket (SocketUrl url) opened message closed = do
   socket <- WebSocket.create url []
   let target = WebSocket.toEventTarget socket
@@ -302,8 +297,8 @@ openSocket (SocketUrl url) opened message closed = do
   on SocketEvent.onError $ const $ WebSocket.close socket
   pure socket
 
-messageText :: Event -> String
-messageText event = blankIfMissing $ MessageEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< MessageEvent.data_
+messageText :: Event -> Maybe String
+messageText event = MessageEvent.fromEvent event >>= hush <<< runExcept <<< readString <<< MessageEvent.data_
 
 socketSend :: Socket -> String -> Effect Unit
 socketSend = WebSocket.sendString
@@ -320,8 +315,8 @@ bodyless method = case method of
   "HEAD" -> true
   _ -> false
 
-mimeType :: Response -> String
-mimeType response = blankIfMissing $ lookup "content-type" $ Headers.toArray $ Fetch.headers response
+mimeType :: Response -> Maybe String
+mimeType response = lookup "content-type" $ Headers.toArray $ Fetch.headers response
 
 request :: String -> HttpRequest -> Effect (Promise Json)
 request url {method, body, headers} = fromAff do
@@ -363,8 +358,8 @@ listen (Selector selector) name action = withElement selector $ void <<< listenT
 detail :: Event -> Int
 detail = maybe 0 UIEvent.detail <<< UIEvent.fromEvent
 
-failureMessage :: Event -> String
-failureMessage event = blankIfMissing $ (ErrorEvent.fromEvent event >>= written <<< ErrorEvent.message) <|> rejection
+failureMessage :: Event -> Maybe String
+failureMessage event = (ErrorEvent.fromEvent event >>= written <<< ErrorEvent.message) <|> rejection
   where
   written message = if S.null message then Nothing else Just message
   rejection = hush $ runExcept $ readProp "message" (reason event) >>= readString
@@ -375,7 +370,7 @@ eventData event = do
       keyboard = KeyboardEvent.fromEvent event
       mouse = MouseEvent.fromEvent event
       pressed keyboardFlag mouseFlag = maybe false keyboardFlag keyboard || maybe false mouseFlag mouse
-      key = blankIfMissing $ (KeyboardEvent.key <$> keyboard) <|> (StorageEvent.fromEvent event >>= StorageEvent.key)
+      key = KeyboardEvent.key <$> keyboard <|> (StorageEvent.fromEvent event >>= StorageEvent.key)
       composing = maybe false KeyboardEvent.isComposing keyboard || maybe false InputEvent.isComposing (InputEvent.fromEvent event)
       target = Event.target event >>= Element.fromEventTarget
       read :: forall a. a -> (Element -> Effect a) -> Effect a
@@ -389,9 +384,9 @@ eventData event = do
   path <- composedPath event
   ancestors <- A.filter (_ /= "") <$> traverse (maybe (pure "") Element.id <<< Element.fromEventTarget) path
   pure $ D.json
-    { type: kind, message: failureMessage event, key, code: blankIfMissing $ KeyboardEvent.code <$> keyboard
+    { type: kind, message: failureMessage event, key, code: KeyboardEvent.code <$> keyboard
     , shift: pressed KeyboardEvent.shiftKey MouseEvent.shiftKey, meta: pressed KeyboardEvent.metaKey MouseEvent.metaKey
-    , ctrl: pressed KeyboardEvent.ctrlKey MouseEvent.ctrlKey, composing, id, tag: blankIfMissing $ Element.tagName <$> target
+    , ctrl: pressed KeyboardEvent.ctrlKey MouseEvent.ctrlKey, composing, id, tag: Element.tagName <$> target
     , value, checked: isChecked, start: range.start, end: range.end, open, dataset: values, ancestors
     , storageKey: key, x: maybe 0 MouseEvent.clientX mouse, y: maybe 0 MouseEvent.clientY mouse
     }
@@ -410,10 +405,10 @@ queryAll selector = do
 withElement :: String -> (Element -> Effect Unit) -> Effect Unit
 withElement selector action = query selector >>= traverse_ action
 
-rootAttribute :: String -> Effect String
+rootAttribute :: String -> Effect (Maybe String)
 rootAttribute name = do
   root <- page >>= HTMLDocument.toDocument >>> Document.documentElement
-  blankIfMissing <<< join <$> traverse (Element.getAttribute name) root
+  join <$> traverse (Element.getAttribute name) root
 
 focus :: String -> Effect Unit
 focus selector = withElement selector $ traverse_ HTMLElement.focus <<< HTMLElement.fromElement
