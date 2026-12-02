@@ -19,7 +19,7 @@ import Sapiens.BrowserDatabase as Database
 import Sapiens.Data as D
 import Control.Promise (Promise, fromAff, toAffE)
 import Data.Argonaut.Core (Json)
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Traversable (traverse)
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
@@ -47,6 +47,7 @@ import Web.DOM.ParentNode as ParentNode
 import Web.HTML.Event.ErrorEvent as ErrorEvent
 import Web.HTML.HTMLDialogElement as HTMLDialogElement
 import Web.HTML.HTMLDocument (HTMLDocument)
+import Web.HTML.HTMLDocument.VisibilityState (VisibilityState(..))
 import Web.HTML.HTMLElement as HTMLElement
 import Web.HTML.HTMLInputElement (HTMLInputElement)
 import Web.HTML.HTMLInputElement as HTMLInputElement
@@ -58,6 +59,7 @@ import Web.HTML.History (DocumentTitle(..), URL(..))
 import Web.HTML.History as History
 import Web.HTML.HTMLDocument as HTMLDocument
 import Web.HTML.Location as Location
+import Web.HTML.Navigator as Navigator
 import Web.HTML.Window as Window
 import Web.Storage.Storage (Storage)
 import Web.Storage.Event.StorageEvent as StorageEvent
@@ -81,7 +83,13 @@ newtype Algorithm = Algorithm String
 
 foreign import data Camera :: Type
 foreign import data Response :: Type
-foreign import environment :: Effect Json
+foreign import data NativeBridge :: Type
+foreign import nativeBridge :: Effect (Nullable NativeBridge)
+foreign import postNative :: NativeBridge -> Json -> Effect Unit
+foreign import maxTouchPoints :: Effect Int
+foreign import standalone :: Effect Boolean
+foreign import orientationType :: Effect (Nullable String)
+foreign import secureContext :: Effect Boolean
 foreign import now :: Effect Number
 foreign import uuid :: Effect String
 foreign import domException :: Error -> Boolean
@@ -100,7 +108,6 @@ foreign import dataset :: Element -> Effect (Object String)
 foreign import computedStyle :: Element -> String -> Effect String
 foreign import setInlineStyle :: Element -> String -> String -> Effect Unit
 foreign import callback :: String -> (Json -> Effect Unit) -> Effect (Effect Unit)
-foreign import nativeMessage :: Json -> Effect Unit
 foreign import clipboard :: String -> Effect (Promise Unit)
 type FileSelection =
   { name :: String
@@ -141,7 +148,6 @@ foreign import sameSocket :: Socket -> Socket -> Boolean
 foreign import callback2 :: String -> (Json -> Json -> Effect Unit) -> Effect Unit
 foreign import topFrame :: Effect Boolean
 foreign import observeStorage :: (StorageKey -> String -> Effect Unit) -> Effect Unit
-foreign import nativeAvailable :: Effect Boolean
 foreign import pickFile :: String -> Effect (Promise (Nullable File))
 foreign import fileInfo :: File -> {name :: String, mime :: String, size :: Number}
 foreign import readFile :: File -> Effect (Promise String)
@@ -239,6 +245,51 @@ listenTo name action target = do
   listener <- eventListener action
   addEventListener name listener false target
   pure $ removeEventListener name listener false target
+
+nativeMessage :: Json -> Effect Unit
+nativeMessage value = nativeBridge >>= traverse_ (flip postNative value) <<< toMaybe
+
+nativeAvailable :: Effect Boolean
+nativeAvailable = isJust <<< toMaybe <$> nativeBridge
+
+mediaQuery :: String -> Effect Boolean
+mediaQuery condition = matchMedia condition >>= mediaMatches
+
+environment :: Effect Json
+environment = do
+  w <- window
+  location <- Window.location w
+  document <- Window.document w
+  navigator <- Window.navigator w
+  origin <- Location.origin location
+  href <- Location.href location
+  path <- Location.pathname location
+  hash <- Location.hash location
+  search <- Location.search location
+  contentType <- Document.contentType $ HTMLDocument.toDocument document
+  body <- HTMLDocument.body document >>= maybe (pure Object.empty) (dataset <<< HTMLElement.toElement)
+  userAgent <- Navigator.userAgent navigator
+  platform <- Navigator.platform navigator
+  touchPoints <- maxTouchPoints
+  homeScreen <- standalone
+  installed <- if homeScreen then pure true else mediaQuery "(display-mode: standalone)"
+  dark <- mediaQuery "(prefers-color-scheme: dark)"
+  touch <- mediaQuery "(pointer: coarse)"
+  width <- Window.innerWidth w
+  height <- Window.innerHeight w
+  orientation <- fromMaybe "" <<< toMaybe <$> orientationType
+  viewport <- toMaybe <$> visualViewport
+  visibleHeight <- maybe (pure 0.0) viewportHeight viewport
+  scale <- maybe (pure 0.0) viewportScale viewport
+  visibility <- HTMLDocument.visibilityState document
+  secure <- secureContext
+  native <- nativeAvailable
+  online <- Navigator.onLine navigator
+  pure $ D.json
+    { origin, href, path, hash, search, contentType, body, userAgent, platform, touchPoints, installed, dark, touch
+    , width, height, orientation, viewportHeight: if visibleHeight == 0.0 then I.toNumber height else visibleHeight
+    , viewportScale: if scale == 0.0 then 1.0 else scale, hidden: visibility == Hidden, secure, native, online
+    }
 
 eventTarget :: EventSource -> Effect (Maybe EventTarget)
 eventTarget (EventSource name) = case name of

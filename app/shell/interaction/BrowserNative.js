@@ -1,29 +1,9 @@
-const nativeBridge = () => window.webkit?.messageHandlers?.browser || window.chrome?.webview;
-
-export const environment = () => ({
-  origin: location.origin,
-  href: location.href,
-  path: location.pathname,
-  hash: location.hash,
-  search: location.search,
-  contentType: document.contentType,
-  body: {...document.body?.dataset},
-  userAgent: navigator.userAgent,
-  platform: navigator.platform,
-  touchPoints: navigator.maxTouchPoints,
-  installed: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
-  dark: matchMedia('(prefers-color-scheme: dark)').matches,
-  touch: matchMedia('(pointer: coarse)').matches,
-  width: innerWidth,
-  height: innerHeight,
-  orientation: screen.orientation?.type || '',
-  viewportHeight: visualViewport?.height || innerHeight,
-  viewportScale: visualViewport?.scale || 1,
-  hidden: document.hidden,
-  secure: isSecureContext,
-  native: !!nativeBridge(),
-  online: navigator.onLine
-});
+export const nativeBridge = () => window.webkit?.messageHandlers?.browser || window.chrome?.webview;
+export const postNative = bridge => value => () => bridge.postMessage(value);
+export const maxTouchPoints = () => navigator.maxTouchPoints;
+export const standalone = () => navigator.standalone === true;
+export const orientationType = () => screen.orientation?.type;
+export const secureContext = () => isSecureContext;
 export const now = () => Date.now();
 export const uuid = () => crypto.randomUUID();
 export const requestImpl = url => options => async () => {
@@ -50,10 +30,6 @@ export const viewportScale = viewport => () => viewport.scale;
 export const dataset = node => () => ({...node.dataset});
 export const computedStyle = node => name => () => getComputedStyle(node).getPropertyValue(name);
 export const setInlineStyle = node => name => value => () => node.style.setProperty(name, value);
-export const nativeMessage = value => () => {
-  if (window.webkit?.messageHandlers?.browser) window.webkit.messageHandlers.browser.postMessage(value);
-  else window.chrome?.webview?.postMessage(value);
-};
 export const clipboard = text => () => navigator.clipboard.writeText(text);
 export const pickFile = accept => () => new Promise((resolve, reject) => {
   const input = document.createElement('input');
@@ -204,7 +180,6 @@ export const observeStorage = notify => () => {
     if (this === localStorage) notify(String(key))(String(value))();
   };
 };
-export const nativeAvailable = () => !!nativeBridge();
 
 export const promptInstall = event => async () => {
   await event.prompt();
